@@ -1,0 +1,78 @@
+export type DataStatus = {
+  source: string
+  observed_at: string | null
+  freshness_minutes: number | null
+  quality: 'good' | 'stale' | 'unavailable' | 'insufficient'
+  message: string
+}
+
+export type IndexRow = {
+  name: string
+  symbol: string
+  price: number | null
+  change_percent: number | null
+  status: 'good' | 'stale' | 'unavailable' | 'insufficient'
+}
+
+export type Signal = {
+  direction: 'BUY' | 'SELL' | 'WAIT'
+  enabled: boolean
+  reason: string
+  entry_low: number | null
+  entry_high: number | null
+  stop_loss: number | null
+  targets: number[]
+  risk_reward: number | null
+  probability: number | null
+  sample_size: number
+  signal_strength: number | null
+  quantity: number | null
+  max_risk_inr: number | null
+}
+
+export type Opportunity = {
+  symbol: string
+  company: string
+  price: number | null
+  change_percent: number | null
+  opportunity_score: number | null
+  indicators: Record<string, number | null>
+  timeframe_trend: Record<string, string>
+  signal: Signal
+  data: DataStatus
+}
+
+export type Overview = {
+  indices: IndexRow[]
+  bias: string
+  bias_reason: string
+  breadth: string
+  data: DataStatus
+  updated_at: string
+}
+
+export type PaperTrade = {
+  id: number
+  symbol: string
+  direction: 'BUY' | 'SELL'
+  entry: number
+  stop_loss: number
+  target: number
+  quantity: number
+  signal_reason: string
+  status: string
+  exit_price: number | null
+  pnl: number | null
+  created_at: string
+  closed_at: string | null
+}
+
+export type Performance = {
+  closed_trades: number
+  wins: number
+  losses: number
+  win_rate: number | null
+  net_pnl: number
+  profit_factor: number | null
+  model_metrics: null
+}

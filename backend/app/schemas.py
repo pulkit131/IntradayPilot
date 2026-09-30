@@ -1,0 +1,103 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class DataStatus(BaseModel):
+    source: str
+    observed_at: datetime | None
+    freshness_minutes: float | None
+    quality: Literal["good", "stale", "unavailable", "insufficient"]
+    message: str
+
+
+class MarketIndex(BaseModel):
+    name: str
+    symbol: str
+    price: float | None
+    change_percent: float | None
+    status: Literal["good", "stale", "unavailable", "insufficient"]
+
+
+class Overview(BaseModel):
+    indices: list[MarketIndex]
+    bias: str
+    bias_reason: str
+    breadth: str
+    data: DataStatus
+    updated_at: datetime
+
+
+class Signal(BaseModel):
+    direction: Literal["BUY", "SELL", "WAIT"]
+    enabled: bool
+    reason: str
+    entry_low: float | None = None
+    entry_high: float | None = None
+    stop_loss: float | None = None
+    targets: list[float] = Field(default_factory=list)
+    risk_reward: float | None = None
+    probability: float | None = None
+    sample_size: int = 0
+    signal_strength: int | None = None
+    quantity: int | None = None
+    max_risk_inr: float | None = None
+
+
+class Opportunity(BaseModel):
+    symbol: str
+    company: str
+    price: float | None
+    change_percent: float | None
+    opportunity_score: int | None = None
+    indicators: dict[str, float | None]
+    timeframe_trend: dict[str, str]
+    signal: Signal
+    data: DataStatus
+
+
+class OpportunitiesResponse(BaseModel):
+    opportunities: list[Opportunity]
+    updated_at: datetime
+
+
+class PaperTradeCreate(BaseModel):
+    symbol: str = Field(min_length=1, max_length=30)
+    direction: Literal["BUY", "SELL"]
+    entry: float = Field(gt=0)
+    stop_loss: float = Field(gt=0)
+    target: float = Field(gt=0)
+    quantity: int = Field(gt=0)
+    signal_reason: str = Field(min_length=1, max_length=500)
+
+
+class PaperTradeUpdate(BaseModel):
+    status: Literal["target", "stop", "manual", "invalidated"]
+    exit_price: float = Field(gt=0)
+
+
+class PaperTrade(BaseModel):
+    id: int
+    symbol: str
+    direction: Literal["BUY", "SELL"]
+    entry: float
+    stop_loss: float
+    target: float
+    quantity: int
+    signal_reason: str
+    status: str
+    exit_price: float | None
+    pnl: float | None
+    created_at: datetime
+    closed_at: datetime | None
+
+
+class BacktestRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=30)
+    start: datetime
+    end: datetime
+    initial_capital: float = Field(default=100_000, gt=0)
+    risk_percent: float = Field(default=0.5, gt=0, le=5)
+    brokerage_percent: float = Field(default=0.03, ge=0, le=1)
+    slippage_percent: float = Field(default=0.02, ge=0, le=1)
