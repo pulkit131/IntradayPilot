@@ -1,6 +1,7 @@
 import type { Opportunity, Overview, PaperTrade, Performance } from './types'
 
-const base = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
+// Relative requests use the Vercel same-domain /api rewrite in production.
+const base = import.meta.env.VITE_API_BASE_URL ?? ''
 
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(`${base}${path}`)

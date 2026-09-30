@@ -38,7 +38,7 @@ export default function MarketChart({ selected }: { selected: Opportunity | null
       priceLineVisible: false,
     })
     volumes.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
-    const apiBase = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
+    const apiBase = import.meta.env.VITE_API_BASE_URL ?? ''
     fetch(`${apiBase}/api/stocks/${encodeURIComponent(selected.symbol)}/bars`)
       .then(async response => {
         if (!response.ok) throw new Error('Chart data unavailable')

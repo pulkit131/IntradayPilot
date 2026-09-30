@@ -19,7 +19,13 @@ from app.indicators.technical import add_indicators
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="NSE Intraday Desk API", version="0.1.0")
+app = FastAPI(
+    title="NSE Intraday Desk API",
+    version="0.1.0",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+    openapi_url="/api/openapi.json",
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[get_settings().frontend_origin, "http://localhost:5173"],

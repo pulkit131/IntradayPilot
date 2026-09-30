@@ -28,6 +28,21 @@ Requirements: Python 3.11+ and Node.js 20+.
 
 Alternatively, with Docker Compose installed, run `docker compose up --build` from the project root.
 
+## Vercel deployment
+
+The root [vercel.json](./vercel.json) configures the frontend and FastAPI backend as two Vercel services on one domain. `/api/*` is routed to the backend and everything else to the frontend. The browser uses relative `/api` requests in production, so no service binding is required: the frontend does not make server-side calls to the backend.
+
+Set these Vercel environment variables:
+
+| Variable | Environment | Purpose |
+| --- | --- | --- |
+| `DATABASE_PATH` | Production/Preview | Use a persistent database path only for temporary testing; Vercel storage is ephemeral. |
+| `PAPER_CAPITAL_INR` | Production/Preview | Reference paper capital. |
+| `PAPER_RISK_PERCENT` | Production/Preview | Maximum reference paper risk. |
+| `MARKET_DATA_MAX_AGE_MINUTES` | Production/Preview | Signal freshness threshold. |
+
+Do not expose a real database secret in the repository. Before using this publicly, replace SQLite with a managed PostgreSQL database and add authentication; Vercel function filesystem storage is not persistent.
+
 ## Data and safety
 
 The default provider uses Yahoo Finance via `yfinance` for supplementary historical and intraday data. Availability, latency, coverage, and terms are controlled by that upstream provider; this is **not an NSE-authorized real-time feed**. Data responses identify their provider and observed timestamp. An opportunity is `WAIT` and its signal is disabled when a recent five-minute bar is missing/stale, history is insufficient, or a usable historical setup sample is unavailable. No signal percentage is fabricated: target-before-stop probability is shown only when enough completed historical examples exist for the same rule-based setup.
