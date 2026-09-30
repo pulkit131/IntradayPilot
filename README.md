@@ -36,12 +36,12 @@ Set these Vercel environment variables:
 
 | Variable | Environment | Purpose |
 | --- | --- | --- |
-| `DATABASE_PATH` | Production/Preview | Use a persistent database path only for temporary testing; Vercel storage is ephemeral. |
+| `DATABASE_PATH` | Production/Preview | Leave unset on Vercel for writable `/tmp` storage during preview only; Vercel storage is ephemeral. |
 | `PAPER_CAPITAL_INR` | Production/Preview | Reference paper capital. |
 | `PAPER_RISK_PERCENT` | Production/Preview | Maximum reference paper risk. |
 | `MARKET_DATA_MAX_AGE_MINUTES` | Production/Preview | Signal freshness threshold. |
 
-Do not expose a real database secret in the repository. Before using this publicly, replace SQLite with a managed PostgreSQL database and add authentication; Vercel function filesystem storage is not persistent.
+Do not expose a real database secret in the repository. On Vercel, the app automatically uses `/tmp/intradaypilot/trading.db` so the journal routes can run; this storage is temporary, isolated to function instances, and not shared or durable. Use it only to test the UI. Before using this publicly, replace SQLite with a managed PostgreSQL database and add authentication.
 
 ## Data and safety
 

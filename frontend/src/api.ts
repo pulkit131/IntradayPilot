@@ -10,7 +10,7 @@ async function get<T>(path: string): Promise<T> {
 }
 
 export const api = {
-  settings: () => get<{ paper_capital_inr: number; paper_risk_percent: number }>('/api/settings'),
+  settings: () => get<{ paper_capital_inr: number; paper_risk_percent: number; storage_persistent: boolean }>('/api/settings'),
   overview: () => get<Overview>('/api/overview'),
   opportunities: () => get<{ opportunities: Opportunity[] }>('/api/opportunities'),
   universe: () => get<{ symbol: string; company: string }[]>('/api/universe'),

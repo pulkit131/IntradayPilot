@@ -35,6 +35,9 @@
 .opportunity-score>b{font-size:10px;color:#555d78;letter-spacing:0}
 .opportunity-score small{font-size:7px;color:#999eaa;font-weight:500}
 .index-tag.stale-tag{background:#fff4e9;color:#a87d39}
+.storage-banner{display:flex;align-items:center;gap:9px;padding:10px 12px;border:1px solid #f0dfb9;background:#fffaf0;color:#887142;border-radius:6px;font-size:9px;line-height:1.55;margin-bottom:14px}
+.storage-banner svg{flex-shrink:0;color:#ac894c}
+.storage-banner b{color:#735a2b}
 .legend-ema100{background:#73a1d5!important}
 .legend-ema200{background:#b07fc7!important}
 .legend-vwap{background:#40a78b!important}

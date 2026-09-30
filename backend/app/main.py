@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import logging
+import os
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -40,11 +41,12 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/settings")
-def trading_settings() -> dict[str, float]:
+def trading_settings() -> dict[str, float | bool]:
     settings = get_settings()
     return {
         "paper_capital_inr": settings.paper_capital_inr,
         "paper_risk_percent": settings.paper_risk_percent,
+        "storage_persistent": os.getenv("VERCEL") != "1",
     }
 
 

@@ -62,6 +62,14 @@ def test_position_size_rejects_zero_stop_distance():
         raise AssertionError("Expected equal entry and stop to be rejected.")
 
 
+def test_vercel_uses_writable_ephemeral_database_default(monkeypatch):
+    from app.config import default_database_path
+
+    monkeypatch.setenv("VERCEL", "1")
+    assert default_database_path() == "/tmp/intradaypilot/trading.db"
+
+
+
 def test_stale_data_disables_signal_and_probability():
     frame = sample_bars()
     frame.index = frame.index - timedelta(hours=2)
@@ -138,6 +146,28 @@ def test_paper_trade_journal_records_and_closes_without_order_execution(monkeypa
                 assert (await client.get("/api/performance")).json()["closed_trades"] == 1
 
         asyncio.run(exercise_api())
+    finally:
+        get_settings.cache_clear()
+
+
+def test_vercel_settings_uses_writable_ephemeral_sqlite(monkeypatch, tmp_path):
+    from app.config import Settings, default_database_path, get_settings
+    from app.database import connect
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    get_settings.cache_clear()
+    try:
+        assert default_database_path() == "/tmp/intradaypilot/trading.db"
+        assert Settings().database_path == "/tmp/intradaypilot/trading.db"
+        monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "vercel" / "trading.db"))
+        get_settings.cache_clear()
+        monkeypatch.setattr("app.main.os.getenv", lambda name, default=None: "1" if name == "VERCEL" else default)
+        from app.main import trading_settings
+        assert trading_settings()["storage_persistent"] is False
+        with connect() as connection:
+            connection.execute("SELECT 1")
+        assert (tmp_path / "vercel" / "trading.db").exists()
     finally:
         get_settings.cache_clear()
 

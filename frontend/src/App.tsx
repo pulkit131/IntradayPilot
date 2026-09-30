@@ -21,7 +21,7 @@ const indiaDate = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: '
 function App() {
   const [tab, setTab] = useState<Tab>('Overview')
   const [overview, setOverview] = useState<Overview | null>(null)
-  const [settings, setSettings] = useState<{ paper_capital_inr: number; paper_risk_percent: number } | null>(null)
+  const [settings, setSettings] = useState<{ paper_capital_inr: number; paper_risk_percent: number; storage_persistent: boolean } | null>(null)
   const [opportunities, setOpportunities] = useState<Opportunity[]>([])
   const [universe, setUniverse] = useState<{ symbol: string; company: string }[]>([])
   const [trades, setTrades] = useState<PaperTrade[]>([])
@@ -119,6 +119,7 @@ function App() {
       <main className="main-area">
         <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button search-button" aria-label="Search"><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications"><Bell size={17}/><span/></button><div className="top-avatar">TD</div></div></header>
         <div className="page-content">
+          {settings?.storage_persistent === false && <div className="storage-banner"><ShieldCheck size={16}/><span><b>Temporary paper journal storage.</b> Vercel's local database is ephemeral and may not be shared between requests. Do not rely on it to keep trade records.</span></div>}
           {error && <div className="error-banner"><CircleHelp size={17}/><div><b>One or more dashboard services could not be reached.</b> {error} Verify the API connection; no signals are being fabricated.</div><button onClick={() => void refresh(true)}><RefreshCw size={14}/> Retry</button></div>}
           {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
           {tab === 'Overview' || tab === 'Watchlist' ? <>
