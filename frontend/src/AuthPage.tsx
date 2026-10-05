@@ -33,7 +33,7 @@ export default function AuthPage() {
   }
 
   return <main className="auth-shell"><section className="auth-card">
-    <div className="auth-brand"><div className="brand-mark"><span/><span/><span/></div><div className="brand-copy"><b>market<span>desk</span></b><small>PRIVATE TRADING WORKSPACE</small></div></div>
+    <div className="auth-brand"><div className="brand-mark"><span/><span/><span/></div><div className="brand-copy"><b>IntradayPilot</b><small>PRIVATE TRADING WORKSPACE</small></div></div>
     <div className="auth-icon"><LockKeyhole size={19}/></div>
     <h1>{authConfigured ? (mode === 'signin' ? 'Welcome back' : 'Create your account') : 'Authentication setup required'}</h1>
     <p>{authConfigured ? 'Sign in to access your private paper-trading journal and settings.' : 'Supabase authentication is not configured for this deployment.'}</p>

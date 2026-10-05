@@ -26,7 +26,10 @@ const indiaDate = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: '
 
 function App() {
   const [tab, setTab] = useState<Tab>('Overview')
-  const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem('marketdesk-theme') === 'dark')
+  const [darkMode, setDarkMode] = useState(() => (
+    window.localStorage.getItem('intradaypilot-theme')
+    ?? window.localStorage.getItem('marketdesk-theme')
+  ) === 'dark')
   const [authUser, setAuthUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -49,7 +52,8 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    window.localStorage.setItem('marketdesk-theme', darkMode ? 'dark' : 'light')
+    window.localStorage.setItem('intradaypilot-theme', darkMode ? 'dark' : 'light')
+    window.localStorage.removeItem('marketdesk-theme')
   }, [darkMode])
 
   useEffect(() => {
@@ -223,7 +227,7 @@ function App() {
   return (
     <div className="app-shell" data-theme={darkMode ? 'dark' : 'light'}>
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
-        <div className="brand"><div className="brand-mark"><span /><span /><span /></div><div className="brand-copy"><b>market<span>desk</span></b><small>INTRADAY INTELLIGENCE</small></div><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={18}/></button></div>
+        <div className="brand"><div className="brand-mark"><span /><span /><span /></div><div className="brand-copy"><b>IntradayPilot</b><small>INTRADAY INTELLIGENCE</small></div><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={18}/></button></div>
         <div className="workspace-switch"><div className="workspace-avatar">P</div><div><b>Personal workspace</b><small>Paper trading</small></div><ChevronDown size={15}/></div>
         <div className="nav-label">WORKSPACE</div>
         <nav className="main-nav">{nav.map(item => <button className={`nav-item ${tab === item.name ? 'active' : ''}`} key={item.name} onClick={() => { setTab(item.name); setMobileNav(false) }}><item.icon size={17} strokeWidth={1.8}/><span>{item.name}</span>{item.badge && <em>{item.badge}</em>}{tab === item.name && <i/>}</button>)}</nav>
@@ -233,7 +237,7 @@ function App() {
       </aside>
       {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation"/>}
       <main className="main-area">
-        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button theme-toggle" type="button" aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} aria-pressed={darkMode} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode(mode => !mode)}>{darkMode ? <Sun size={17}/> : <Moon size={17}/>}</button><button className="icon-button search-button" aria-label="Search watchlist" aria-haspopup="dialog" onClick={() => { setSearchOpen(true); setNotificationsOpen(false) }}><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(open => !open); setSearchOpen(false) }}><Bell size={17}/><span/></button><div className="top-avatar" aria-label="Signed in account">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div>{notificationsOpen && <div className="notification-popover" role="status"><b>Market desk status</b><p>{overview?.data.quality === 'good' ? 'Market data is fresh.' : overview?.data.message ?? 'Waiting for market data.'}</p><p>{enabledSignals ? `${enabledSignals} enabled paper setup${enabledSignals === 1 ? '' : 's'} available.` : 'No paper setups currently meet all signal checks.'}</p><button onClick={() => { setNotificationsOpen(false); void refresh(true) }}><RefreshCw size={13}/> Refresh data</button></div>}</div></header>
+        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button theme-toggle" type="button" aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} aria-pressed={darkMode} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode(mode => !mode)}>{darkMode ? <Sun size={17}/> : <Moon size={17}/>}</button><button className="icon-button search-button" aria-label="Search watchlist" aria-haspopup="dialog" onClick={() => { setSearchOpen(true); setNotificationsOpen(false) }}><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(open => !open); setSearchOpen(false) }}><Bell size={17}/><span/></button><div className="top-avatar" aria-label="Signed in account">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div>{notificationsOpen && <div className="notification-popover" role="status"><b>IntradayPilot status</b><p>{overview?.data.quality === 'good' ? 'Market data is fresh.' : overview?.data.message ?? 'Waiting for market data.'}</p><p>{enabledSignals ? `${enabledSignals} enabled paper setup${enabledSignals === 1 ? '' : 's'} available.` : 'No paper setups currently meet all signal checks.'}</p><button onClick={() => { setNotificationsOpen(false); void refresh(true) }}><RefreshCw size={13}/> Refresh data</button></div>}</div></header>
         {searchOpen && <div className="search-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setSearchOpen(false) }}>
           <section className="search-dialog" role="dialog" aria-modal="true" aria-labelledby="search-title">
             <div className="search-dialog-heading"><h2 id="search-title">Search NSE watchlist</h2><button className="icon-button" onClick={() => setSearchOpen(false)} aria-label="Close search"><X size={18}/></button></div>
@@ -255,7 +259,7 @@ function App() {
           {error && <div className="error-banner"><CircleHelp size={17}/><div><b>One or more dashboard services could not be reached.</b> {error} Verify the API connection; no signals are being fabricated.</div><button onClick={() => void refresh(true)}><RefreshCw size={14}/> Retry</button></div>}
           {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
           {tab === 'Overview' || tab === 'Watchlist' ? <>
-            <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot"/> {new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date()).toUpperCase()} <span className="market-open">NSE · INDICATIVE DATA</span></div><h1>{tab === 'Watchlist' ? 'Market watchlist' : 'Market desk, at a glance'} <span className="wave">✳</span></h1><p className="welcome-sub">{tab === 'Watchlist' ? 'Track the liquid names in your intraday universe.' : 'Your market, scanned and in focus.'} <span className="paper-pill"><ShieldCheck size={12}/> PAPER MODE</span></p></div><button className="refresh-button" onClick={() => void refresh(true)} disabled={refreshing}><RefreshCw size={14} className={refreshing ? 'spin' : ''}/>{refreshing ? 'Refreshing' : 'Refresh data'}<span className="refresh-divider"/><span>{time(overview?.updated_at)}</span></button></div>
+            <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot"/> {new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date()).toUpperCase()} <span className="market-open">NSE · INDICATIVE DATA</span></div><h1>{tab === 'Watchlist' ? 'Market watchlist' : 'IntradayPilot, at a glance'} <span className="wave">✳</span></h1><p className="welcome-sub">{tab === 'Watchlist' ? 'Track the liquid names in your intraday universe.' : 'Your market, scanned and in focus.'} <span className="paper-pill"><ShieldCheck size={12}/> PAPER MODE</span></p></div><button className="refresh-button" onClick={() => void refresh(true)} disabled={refreshing}><RefreshCw size={14} className={refreshing ? 'spin' : ''}/>{refreshing ? 'Refreshing' : 'Refresh data'}<span className="refresh-divider"/><span>{time(overview?.updated_at)}</span></button></div>
             <section className="market-strip">
               {[['NIFTY 50', 'NIFTY 50', 'NSEI'], ['BANK NIFTY', 'BANK NIFTY', 'BANK'], ['INDIA VIX', 'INDIA VIX', 'VIX']].map(([key, name, tag]) => {
                 const index = n(name)

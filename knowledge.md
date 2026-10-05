@@ -1,6 +1,6 @@
-# What Marketdesk can do
+# What IntradayPilot can do
 
-Marketdesk is a personal NSE intraday analysis and **paper-trading** workspace. It is not a broker, exchange data terminal, investment adviser, or self-learning AI system.
+IntradayPilot is a personal NSE intraday analysis and **paper-trading** workspace. It is not a broker, exchange data terminal, investment adviser, or self-learning AI system.
 
 ## Market view and scanner
 

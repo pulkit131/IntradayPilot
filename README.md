@@ -1,4 +1,4 @@
-# NSE Intraday Desk
+# IntradayPilot
 
 A local-first, decision-support dashboard for NSE intraday analysis and paper trading. It does not connect to brokers or place orders.
 

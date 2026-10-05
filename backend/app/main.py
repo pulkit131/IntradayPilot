@@ -26,7 +26,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
-    title="NSE Intraday Desk API",
+    title="IntradayPilot API",
     version="0.1.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
