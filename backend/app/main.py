@@ -47,6 +47,20 @@ def health() -> dict[str, str | bool]:
     }
 
 
+@app.get("/api/public-config")
+def public_config() -> dict[str, str]:
+    settings = get_settings()
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase authentication is not configured on the backend.",
+        )
+    return {
+        "supabase_url": settings.supabase_url,
+        "supabase_anon_key": settings.supabase_anon_key,
+    }
+
+
 async def _user_settings(user: AuthenticatedUser) -> UserSettings:
     settings = get_settings()
     rows = await rest_request(

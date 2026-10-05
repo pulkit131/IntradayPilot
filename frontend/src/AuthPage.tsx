@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowRight, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { authConfigured, supabase } from './auth'
+import { authConfigured, authSetupMessage, supabase } from './auth'
 
 export default function AuthPage() {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
@@ -36,8 +36,8 @@ export default function AuthPage() {
     <div className="auth-brand"><div className="brand-mark"><span/><span/><span/></div><div className="brand-copy"><b>market<span>desk</span></b><small>PRIVATE TRADING WORKSPACE</small></div></div>
     <div className="auth-icon"><LockKeyhole size={19}/></div>
     <h1>{authConfigured ? (mode === 'signin' ? 'Welcome back' : 'Create your account') : 'Authentication setup required'}</h1>
-    <p>{authConfigured ? 'Sign in to access your private paper-trading journal and settings.' : 'Add the Supabase project URL and public anon key to the frontend environment before signing in.'}</p>
-    {!authConfigured ? <div className="auth-setup-note"><b>Required frontend variables</b><code>VITE_SUPABASE_URL</code><code>VITE_SUPABASE_ANON_KEY</code><span>Set these in Vercel and redeploy. The anon key is designed to be public; never put a service-role key in the browser.</span></div> : <form className="auth-form" onSubmit={event => void submit(event)}>
+    <p>{authConfigured ? 'Sign in to access your private paper-trading journal and settings.' : 'Supabase authentication is not configured for this deployment.'}</p>
+    {!authConfigured ? <div className="auth-setup-note"><b>Supabase setup</b><span>{authSetupMessage}</span><span>Use the public anon key only; never use a service-role key.</span></div> : <form className="auth-form" onSubmit={event => void submit(event)}>
       <label>Email<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com"/></label>
       <label>Password<input type="password" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters"/></label>
       {error && <div className="auth-error" role="alert">{error}</div>}

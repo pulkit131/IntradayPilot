@@ -136,6 +136,32 @@ def test_health_reports_missing_supabase_configuration_without_exposing_values(m
         get_settings.cache_clear()
 
 
+def test_public_config_requires_supabase_and_only_returns_public_credentials(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.config import get_settings
+    from app.main import public_config
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "public-test-key")
+    get_settings.cache_clear()
+    try:
+        assert public_config() == {
+            "supabase_url": "https://example.supabase.co",
+            "supabase_anon_key": "public-test-key",
+        }
+        monkeypatch.delenv("SUPABASE_URL")
+        get_settings.cache_clear()
+        try:
+            public_config()
+        except HTTPException as error:
+            assert error.status_code == 503
+        else:
+            raise AssertionError("Expected missing Supabase configuration to fail.")
+    finally:
+        get_settings.cache_clear()
+
+
 def test_stale_data_disables_signal_and_probability():
     frame = sample_bars()
     frame.index = frame.index - timedelta(hours=2)

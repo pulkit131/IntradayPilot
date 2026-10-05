@@ -44,13 +44,11 @@ Set these Vercel environment variables:
 | --- | --- | --- |
 | `SUPABASE_URL` | Backend Production/Preview | Supabase project URL used to verify user sessions and call the RLS-protected data API. |
 | `SUPABASE_ANON_KEY` | Backend Production/Preview | Supabase public anon/publishable key. Never use a service-role key here. |
-| `VITE_SUPABASE_URL` | Frontend Production/Preview build | Supabase project URL used by the browser auth client. |
-| `VITE_SUPABASE_ANON_KEY` | Frontend Production/Preview build | Supabase public anon/publishable key. This is public by design; never put a service-role key in frontend variables. |
 | `PAPER_CAPITAL_INR` | Production/Preview | Reference paper capital. |
 | `PAPER_RISK_PERCENT` | Production/Preview | Maximum reference paper risk. |
 | `MARKET_DATA_MAX_AGE_MINUTES` | Production/Preview | Signal freshness threshold. |
 
-Configure Supabase Auth's site URL and redirect allowlist for the production Vercel domain (and `http://localhost:5173` for local development). Enable email confirmation if desired. The frontend signs in with Supabase Auth; the API verifies each bearer token with Supabase, and PostgREST requests use that user's token so database row-level security scopes personal records. Do not expose a service-role key or database password.
+Configure Supabase Auth's site URL and redirect allowlist for the production Vercel domain (and `http://localhost:5173` for local development). Enable email confirmation if desired. The frontend loads Supabase's public URL and anon key from `/api/public-config` at runtime, so frontend build-time `VITE_SUPABASE_*` variables are not required. The key is public by design. The API verifies each bearer token with Supabase, and PostgREST requests use that user's token so database row-level security scopes personal records. Do not expose a service-role key or database password.
 
 After deployment, open `/api/health`. It should return `"status": "ok"` and both `supabase_auth_configured` and `supabase_database_configured` as `true`. If either is `false`, add `SUPABASE_URL` and `SUPABASE_ANON_KEY` to the Vercel project's Production environment (and Preview if used), then redeploy. Run the migration above in the matching Supabase project before opening the paper journal. If `/api/health` itself returns an error, inspect the backend deployment and function logs in Vercel. An older deployment may still display the temporary local-database warning; the current Supabase-backed version does not use Vercel local storage.
 
