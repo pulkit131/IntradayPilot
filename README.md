@@ -13,6 +13,8 @@ Requirements: Python 3.11+ and Node.js 20+.
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    pip install -r requirements.txt
+   Copy-Item ..\.env.example .env
+   # Edit .env and set SUPABASE_URL and SUPABASE_ANON_KEY; remove VITE_* entries here
    uvicorn app.main:app --reload
    ```
 
@@ -21,12 +23,16 @@ Requirements: Python 3.11+ and Node.js 20+.
    ```powershell
    cd frontend
    npm install
+   Copy-Item ..\.env.example .env.local
+   # Edit .env.local and set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
    npm run dev
    ```
 
 3. Open the URL printed by Vite. The API is available at `http://localhost:8000`; interactive API documentation is at `/docs`.
 
-Alternatively, with Docker Compose installed, run `docker compose up --build` from the project root.
+Alternatively, with Docker Compose installed, set the Supabase environment variables and run `docker compose up --build` from the project root.
+
+Create a Supabase project and run [`backend/migrations/001_personal_data.sql`](./backend/migrations/001_personal_data.sql) in its SQL editor before using accounts or the paper journal. The SQL creates user-owned tables and row-level security policies.
 
 ## Vercel deployment
 
@@ -36,12 +42,15 @@ Set these Vercel environment variables:
 
 | Variable | Environment | Purpose |
 | --- | --- | --- |
-| `DATABASE_PATH` | Production/Preview | Leave unset on Vercel for writable `/tmp` storage during preview only; Vercel storage is ephemeral. |
+| `SUPABASE_URL` | Backend Production/Preview | Supabase project URL used to verify user sessions and call the RLS-protected data API. |
+| `SUPABASE_ANON_KEY` | Backend Production/Preview | Supabase public anon/publishable key. Never use a service-role key here. |
+| `VITE_SUPABASE_URL` | Frontend Production/Preview build | Supabase project URL used by the browser auth client. |
+| `VITE_SUPABASE_ANON_KEY` | Frontend Production/Preview build | Supabase public anon/publishable key. This is public by design; never put a service-role key in frontend variables. |
 | `PAPER_CAPITAL_INR` | Production/Preview | Reference paper capital. |
 | `PAPER_RISK_PERCENT` | Production/Preview | Maximum reference paper risk. |
 | `MARKET_DATA_MAX_AGE_MINUTES` | Production/Preview | Signal freshness threshold. |
 
-Do not expose a real database secret in the repository. On Vercel, the app automatically uses `/tmp/intradaypilot/trading.db` so the journal routes can run; this storage is temporary, isolated to function instances, and not shared or durable. Use it only to test the UI. Before using this publicly, replace SQLite with a managed PostgreSQL database and add authentication.
+Configure Supabase Auth's site URL and redirect allowlist for the production Vercel domain (and `http://localhost:5173` for local development). Enable email confirmation if desired. The frontend signs in with Supabase Auth; the API verifies each bearer token with Supabase, and PostgREST requests use that user's token so database row-level security scopes personal records. Do not expose a service-role key or database password.
 
 ## Data and safety
 
@@ -57,7 +66,7 @@ Market levels, indicators, paper trades, and backtests are educational decision-
 - NIFTY 50, BANK NIFTY, and India VIX market context.
 - EMA, RSI, MACD, ATR, VWAP, Bollinger Bands, relative volume, pivots, and prior-session levels.
 - Multi-timeframe trend checks, a conservative BUY/SELL/WAIT signal, stop and target levels, risk/reward, and risk-based paper position sizing.
-- SQLite-backed paper trade journal and a basic historical rule backtest.
+- Supabase PostgreSQL paper journal with per-user row-level security and personal risk settings.
 - Responsive market dashboard and candlestick/volume/EMA charts.
 
 The opportunity score is a transparent, technical-only heuristic (EMA/VWAP alignment, RSI, relative volume, and ATR); it is not a predicted return and does not yet measure spreads, traded value, sector strength, or news. The displayed target-before-stop estimate is an **uncalibrated historical frequency**, not an ML-model probability; a trade is disabled until there are at least 30 resolved same-rule examples. Model training, probability calibration, automated news NLP, regime adaptation, and exchange-grade historical backtesting are not represented as implemented.
@@ -70,10 +79,13 @@ Environment variables (optional):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_PATH` | `./data/trading.db` | SQLite paper journal path |
+| `SUPABASE_URL` | — | Supabase project URL |
+| `SUPABASE_ANON_KEY` | — | Supabase public anon/publishable key |
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | Allowed local web origin |
 | `MARKET_DATA_MAX_AGE_MINUTES` | `20` | Maximum age for signal-eligible five-minute bars |
-| `PAPER_CAPITAL_INR` | `100000` | Reference capital for paper position sizing |
-| `PAPER_RISK_PERCENT` | `0.5` | Maximum reference capital risk per paper trade |
+| `PAPER_CAPITAL_INR` | `100000` | Initial per-user paper capital |
+| `PAPER_RISK_PERCENT` | `0.5` | Initial per-user maximum risk per paper trade |
+| `VITE_SUPABASE_URL` | — | Frontend Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | — | Frontend Supabase public anon/publishable key |
 
 Data can be delayed or unavailable; the application does not silently fall back to stale prices.

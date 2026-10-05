@@ -1,48 +1,74 @@
 import type { Opportunity, Overview, PaperTrade, Performance } from './types'
+import { supabase } from './auth'
 
 // Relative requests use the Vercel same-domain /api rewrite in production.
 const base = import.meta.env.VITE_API_BASE_URL ?? ''
 
+async function authHeaders(json = false): Promise<HeadersInit> {
+  const headers: Record<string, string> = json ? { 'Content-Type': 'application/json' } : {}
+  if (supabase) {
+    const { data, error } = await supabase.auth.getSession()
+    if (error) throw new Error('Could not read your sign-in session.')
+    if (data.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`
+  }
+  return headers
+}
+
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(`${base}${path}`, { ...init, headers: { ...await authHeaders(Boolean(init.body)), ...init.headers } })
+}
+
+async function requestError(response: Response, fallback: string): Promise<Error> {
+  if (response.status === 401) return new Error('Your session expired. Please sign in again.')
+  try {
+    const body = await response.json() as { detail?: string; message?: string }
+    return new Error(body.detail ?? body.message ?? fallback)
+  } catch {
+    return new Error(fallback)
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
-  const response = await fetch(`${base}${path}`)
-  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  const response = await request(path)
+  if (!response.ok) throw await requestError(response, `Request failed (${response.status})`)
   return response.json() as Promise<T>
 }
 
 export const api = {
-  settings: () => get<{ paper_capital_inr: number; paper_risk_percent: number; storage_persistent: boolean }>('/api/settings'),
+  settings: () => get<{ paper_capital_inr: number; paper_risk_percent: number }>('/api/settings'),
+  saveSettings: async (payload: { paper_capital_inr: number; paper_risk_percent: number }) => {
+    const response = await request('/api/settings', { method: 'PUT', body: JSON.stringify(payload) })
+    if (!response.ok) throw await requestError(response, 'Could not save your risk settings.')
+    return response.json() as Promise<{ paper_capital_inr: number; paper_risk_percent: number }>
+  },
   overview: () => get<Overview>('/api/overview'),
   opportunities: () => get<{ opportunities: Opportunity[] }>('/api/opportunities'),
   universe: () => get<{ symbol: string; company: string }[]>('/api/universe'),
   trades: () => get<PaperTrade[]>('/api/trades'),
   performance: () => get<Performance>('/api/performance'),
   openTrade: async (trade: Pick<PaperTrade, 'symbol' | 'direction' | 'entry' | 'stop_loss' | 'target' | 'quantity' | 'signal_reason'>) => {
-    const response = await fetch(`${base}/api/trades`, {
+    const response = await request('/api/trades', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(trade),
     })
-    if (!response.ok) throw new Error('Could not save paper trade.')
+    if (!response.ok) throw await requestError(response, 'Could not save paper trade.')
     return response.json() as Promise<PaperTrade>
   },
   closeTrade: async (id: number, exitPrice: number, status: 'manual' | 'target' | 'stop' = 'manual') => {
-    const response = await fetch(`${base}/api/trades/${id}`, {
+    const response = await request(`/api/trades/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ exit_price: exitPrice, status }),
     })
-    if (!response.ok) throw new Error('Could not close paper trade.')
+    if (!response.ok) throw await requestError(response, 'Could not close paper trade.')
     return response.json() as Promise<PaperTrade>
   },
   backtest: async (payload: { symbol: string; start: string; end: string; initial_capital: number; risk_percent: number; brokerage_percent: number; slippage_percent: number }) => {
-    const response = await fetch(`${base}/api/backtest`, {
+    const response = await request('/api/backtest', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })
     if (!response.ok) {
-      const body = await response.json() as { detail?: string }
-      throw new Error(body.detail ?? 'Backtest could not be completed.')
+      throw await requestError(response, 'Backtest could not be completed.')
     }
     return response.json() as Promise<BacktestResult>
   },

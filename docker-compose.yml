@@ -3,10 +3,9 @@ services:
     build:
       context: ./backend
     environment:
-      DATABASE_PATH: /app/data/trading.db
+      SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL in .env}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?Set SUPABASE_ANON_KEY in .env}
       FRONTEND_ORIGIN: http://localhost:5173
-    volumes:
-      - trading-data:/app/data
     ports:
       - "8000:8000"
   frontend:
@@ -14,9 +13,9 @@ services:
       context: ./frontend
       args:
         VITE_API_BASE_URL: http://localhost:8000
+        VITE_SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL in .env}
+        VITE_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?Set SUPABASE_ANON_KEY in .env}
     ports:
       - "5173:80"
     depends_on:
       - api
-volumes:
-  trading-data:

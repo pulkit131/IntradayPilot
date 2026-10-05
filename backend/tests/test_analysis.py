@@ -62,12 +62,59 @@ def test_position_size_rejects_zero_stop_distance():
         raise AssertionError("Expected equal entry and stop to be rejected.")
 
 
-def test_vercel_uses_writable_ephemeral_database_default(monkeypatch):
-    from app.config import default_database_path
+def test_supabase_auth_validates_bearer_with_auth_service(monkeypatch):
+    import httpx
+    from fastapi.security import HTTPAuthorizationCredentials
 
-    monkeypatch.setenv("VERCEL", "1")
-    assert default_database_path() == "/tmp/intradaypilot/trading.db"
+    from app import auth
+    from app.config import get_settings
 
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "public-test-key")
+    get_settings.cache_clear()
+    real_client = httpx.AsyncClient
+
+    def handler(request):
+        assert request.url.path == "/auth/v1/user"
+        assert request.headers["authorization"] == "Bearer valid-test-token"
+        assert request.headers["apikey"] == "public-test-key"
+        return httpx.Response(200, json={"id": "11111111-1111-4111-8111-111111111111"})
+
+    monkeypatch.setattr(
+        auth.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    try:
+        user = asyncio.run(auth.require_user(
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials="valid-test-token")
+        ))
+        assert user.id == "11111111-1111-4111-8111-111111111111"
+        assert user.access_token == "valid-test-token"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_personal_journal_endpoint_rejects_missing_bearer(monkeypatch):
+    from app.auth import require_user
+    from app.config import get_settings
+    from app.main import app
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "public-test-key")
+    app.dependency_overrides.pop(require_user, None)
+    get_settings.cache_clear()
+
+    async def request_private_endpoint():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.get("/api/trades")
+
+    try:
+        response = asyncio.run(request_private_endpoint())
+        assert response.status_code == 401
+    finally:
+        get_settings.cache_clear()
 
 
 def test_stale_data_disables_signal_and_probability():
@@ -114,62 +161,105 @@ def test_backtest_runs_fixed_rule_with_explicit_provider_bars(monkeypatch):
     assert result["equity_curve"][0]["equity"] == 100_000
 
 
-def test_paper_trade_journal_records_and_closes_without_order_execution(monkeypatch, tmp_path):
-    from app.config import get_settings
+def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypatch):
+    from app.auth import AuthenticatedUser, require_user
     from app.main import app
 
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "paper-journal.sqlite"))
-    get_settings.cache_clear()
-    try:
-        async def exercise_api():
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                assert (await client.get("/api/health")).json()["mode"] == "paper-trading-only"
-                assert len((await client.get("/api/universe")).json()) == 16
-                response = await client.post("/api/trades", json={
-                    "symbol": "RELIANCE.NS", "direction": "BUY", "entry": 100,
-                    "stop_loss": 95, "target": 107.5, "quantity": 10,
-                    "signal_reason": "Test paper setup",
-                })
-                assert response.status_code == 201
-                trade_id = response.json()["id"]
-                invalid_close = await client.patch(f"/api/trades/{trade_id}", json={
-                    "status": "target", "exit_price": 102,
-                })
-                assert invalid_close.status_code == 422
-                closed = await client.patch(f"/api/trades/{trade_id}", json={
-                    "status": "target", "exit_price": 107.5,
-                })
-                assert closed.status_code == 200
-                assert closed.json()["status"] == "target"
-                assert closed.json()["pnl"] == 75
-                assert (await client.get("/api/performance")).json()["closed_trades"] == 1
+    rows: list[dict] = []
+    personal_settings: dict[str, dict] = {}
+    current_user = {"id": "11111111-1111-4111-8111-111111111111"}
 
+    async def fake_rest(method, resource, user, *, query=None, payload=None, prefer=None):
+        if resource == "user_settings":
+            if method == "GET":
+                return [personal_settings[user.id]] if user.id in personal_settings else []
+            if method == "POST":
+                personal_settings.setdefault(user.id, {
+                    "user_id": user.id,
+                    "paper_capital_inr": payload["paper_capital_inr"],
+                    "paper_risk_percent": payload["paper_risk_percent"],
+                })
+                return None
+            if method == "PATCH":
+                personal_settings[user.id].update(payload)
+                return [personal_settings[user.id]]
+        if resource == "paper_trades":
+            user_rows = [row for row in rows if row["user_id"] == user.id]
+            if method == "GET":
+                if query.get("id"):
+                    return [row for row in user_rows if str(row["id"]) == query["id"][3:]][:1]
+                if query.get("select") == "status,pnl":
+                    return [{"status": row["status"], "pnl": row["pnl"]} for row in user_rows]
+                return user_rows[-200:][::-1]
+            if method == "POST":
+                row = {
+                    **payload, "id": len(rows) + 1, "user_id": user.id,
+                    "status": "open", "exit_price": None, "pnl": None,
+                    "created_at": datetime.now(timezone.utc).isoformat(), "closed_at": None,
+                }
+                rows.append(row)
+                return [row]
+            if method == "PATCH":
+                row = next((row for row in user_rows if str(row["id"]) == query["id"][3:]
+                            and row["status"] == "open"), None)
+                if row is None:
+                    return []
+                row.update(payload)
+                return [row]
+        raise AssertionError(f"Unexpected Supabase request: {method} {resource}")
+
+    from app import main
+
+    monkeypatch.setattr(main, "rest_request", fake_rest)
+    app.dependency_overrides[require_user] = lambda: AuthenticatedUser(
+        id=current_user["id"], access_token="test-user-token"
+    )
+
+    async def exercise_api():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            assert (await client.get("/api/health")).json()["mode"] == "paper-trading-only"
+            assert len((await client.get("/api/universe")).json()) == 16
+            settings_response = await client.get("/api/settings")
+            assert settings_response.status_code == 200
+            assert settings_response.json()["paper_capital_inr"] == 100_000
+            saved = await client.put("/api/settings", json={
+                "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
+            })
+            assert saved.status_code == 200
+            assert saved.json()["paper_risk_percent"] == 0.25
+            invalid_settings = await client.put("/api/settings", json={
+                "paper_capital_inr": 200_000, "paper_risk_percent": 6,
+            })
+            assert invalid_settings.status_code == 422
+
+            response = await client.post("/api/trades", json={
+                "symbol": "RELIANCE.NS", "direction": "BUY", "entry": 100,
+                "stop_loss": 95, "target": 107.5, "quantity": 10,
+                "signal_reason": "Test paper setup",
+            })
+            assert response.status_code == 201
+            trade_id = response.json()["id"]
+            invalid_close = await client.patch(f"/api/trades/{trade_id}", json={
+                "status": "target", "exit_price": 102,
+            })
+            assert invalid_close.status_code == 422
+            closed = await client.patch(f"/api/trades/{trade_id}", json={
+                "status": "target", "exit_price": 107.5,
+            })
+            assert closed.status_code == 200
+            assert closed.json()["status"] == "target"
+            assert closed.json()["pnl"] == 75
+            assert (await client.get("/api/performance")).json()["closed_trades"] == 1
+
+            current_user["id"] = "22222222-2222-4222-8222-222222222222"
+            assert (await client.get("/api/trades")).json() == []
+            assert (await client.get("/api/settings")).json()["paper_capital_inr"] == 100_000
+
+    try:
         asyncio.run(exercise_api())
     finally:
-        get_settings.cache_clear()
-
-
-def test_vercel_settings_uses_writable_ephemeral_sqlite(monkeypatch, tmp_path):
-    from app.config import Settings, default_database_path, get_settings
-    from app.database import connect
-
-    monkeypatch.setenv("VERCEL", "1")
-    monkeypatch.delenv("DATABASE_PATH", raising=False)
-    get_settings.cache_clear()
-    try:
-        assert default_database_path() == "/tmp/intradaypilot/trading.db"
-        assert Settings().database_path == "/tmp/intradaypilot/trading.db"
-        monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "vercel" / "trading.db"))
-        get_settings.cache_clear()
-        monkeypatch.setattr("app.main.os.getenv", lambda name, default=None: "1" if name == "VERCEL" else default)
-        from app.main import trading_settings
-        assert trading_settings()["storage_persistent"] is False
-        with connect() as connection:
-            connection.execute("SELECT 1")
-        assert (tmp_path / "vercel" / "trading.db").exists()
-    finally:
-        get_settings.cache_clear()
+        app.dependency_overrides.clear()
 
 
 def test_market_bias_requires_fresh_nifty_and_bank_nifty(monkeypatch):

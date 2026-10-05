@@ -103,7 +103,14 @@ def _historical_probability(frame: pd.DataFrame, direction: str) -> tuple[float 
     return (sum(records) / count if count >= MINIMUM_SAMPLES else None), count
 
 
-def analyze(symbol: str, company: str, frame: pd.DataFrame) -> Opportunity:
+def analyze(
+    symbol: str,
+    company: str,
+    frame: pd.DataFrame,
+    *,
+    capital: float | None = None,
+    risk_percent: float | None = None,
+) -> Opportunity:
     if frame.empty:
         raise ValueError(f"No market data returned for {symbol}")
     now = datetime.now(timezone.utc)
@@ -185,8 +192,10 @@ def analyze(symbol: str, company: str, frame: pd.DataFrame) -> Opportunity:
         entry_high = round(price + risk * 0.1, 2)
         rr = round(abs(targets[1] - price) / abs(price - stop), 2)
         settings = get_settings()
+        configured_capital = capital if capital is not None else settings.paper_capital_inr
+        configured_risk = risk_percent if risk_percent is not None else settings.paper_risk_percent
         quantity, max_risk = calculate_position_size(
-            settings.paper_capital_inr, settings.paper_risk_percent, price, stop
+            configured_capital, configured_risk, price, stop
         )
         strength = round(min(95, max(5, probability * 100))) if probability is not None else None
         if quantity < 1:

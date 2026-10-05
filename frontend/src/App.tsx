@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, BookOpen, ChevronDown, CircleHelp,
   Clock3, Command, Compass, ExternalLink, FileChartColumnIncreasing,
-  LayoutDashboard, Menu, MoreHorizontal, Plus, RefreshCw, Search, ShieldCheck,
+  LayoutDashboard, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, Search, Settings2, ShieldCheck,
   SlidersHorizontal, Sparkles, TrendingDown, TrendingUp, X,
 } from 'lucide-react'
 import { api } from './api'
 import type { BacktestResult } from './api'
+import AuthPage from './AuthPage'
+import { supabase } from './auth'
 import MarketChart from './MarketChart'
 import type { Opportunity, Overview, PaperTrade, Performance } from './types'
+import type { User } from '@supabase/supabase-js'
 
-type Tab = 'Overview' | 'Watchlist' | 'Paper journal' | 'Backtest' | 'Model health'
+type Tab = 'Overview' | 'Watchlist' | 'Paper journal' | 'Backtest' | 'Model health' | 'Settings'
 
 const money = (value: number | null | undefined, decimals = 2) =>
   value == null ? '—' : `₹${value.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`
@@ -20,8 +23,10 @@ const indiaDate = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: '
 
 function App() {
   const [tab, setTab] = useState<Tab>('Overview')
+  const [authUser, setAuthUser] = useState<User | null>(null)
+  const [authReady, setAuthReady] = useState(false)
   const [overview, setOverview] = useState<Overview | null>(null)
-  const [settings, setSettings] = useState<{ paper_capital_inr: number; paper_risk_percent: number; storage_persistent: boolean } | null>(null)
+  const [settings, setSettings] = useState<{ paper_capital_inr: number; paper_risk_percent: number } | null>(null)
   const [opportunities, setOpportunities] = useState<Opportunity[]>([])
   const [universe, setUniverse] = useState<{ symbol: string; company: string }[]>([])
   const [trades, setTrades] = useState<PaperTrade[]>([])
@@ -32,6 +37,42 @@ function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const authUserId = useRef<string | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true)
+      return
+    }
+    let mounted = true
+    const applySession = (user: User | null) => {
+      if (authUserId.current !== user?.id) {
+        authUserId.current = user?.id ?? null
+        setTrades([])
+        setPerformance(null)
+        setSettings(null)
+        setOpportunities([])
+        setSelected(null)
+        setLoading(true)
+      }
+      setAuthUser(user)
+    }
+    void supabase.auth.getSession().then(({ data }) => {
+      if (mounted) {
+        applySession(data.session?.user ?? null)
+        setAuthReady(true)
+      }
+    }).catch(() => { if (mounted) setAuthReady(true) })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      applySession(session?.user ?? null)
+      setAuthReady(true)
+    })
+    return () => { mounted = false; subscription.unsubscribe() }
+  }, [])
 
   const refresh = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true)
@@ -56,13 +97,58 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (!authReady || !authUser) return
     void refresh()
     const timer = window.setInterval(() => { void refresh() }, 60_000)
     return () => window.clearInterval(timer)
-  }, [refresh])
+  }, [authReady, authUser, refresh])
+
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setSearchOpen(true)
+        setNotificationsOpen(false)
+      }
+      if (event.key === 'Escape') {
+        setSearchOpen(false)
+        setNotificationsOpen(false)
+      }
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [])
+
+  useEffect(() => {
+    if (searchOpen) searchInput.current?.focus()
+    else setSearchQuery('')
+  }, [searchOpen])
 
   const activeTrades = useMemo(() => trades.filter(trade => trade.status === 'open'), [trades])
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    const searchable = universe.length ? universe : opportunities.map(({ symbol, company }) => ({ symbol, company }))
+    return searchable.filter(item => !query
+      || item.symbol.toLowerCase().includes(query)
+      || item.company.toLowerCase().includes(query))
+  }, [searchQuery, universe, opportunities])
+  const enabledSignals = useMemo(
+    () => opportunities.filter(item => item.signal.enabled).length,
+    [opportunities],
+  )
   const stockName = (symbol: string) => opportunities.find(item => item.symbol === symbol)?.company ?? symbol.replace('.NS', '')
+
+  function selectSearchResult(symbol: string) {
+    const item = opportunities.find(opportunity => opportunity.symbol === symbol)
+    if (!item) {
+      setError('Analysis for this watchlist symbol is not available yet. Refresh market data and try again.')
+      setSearchOpen(false)
+      return
+    }
+    setSelected(item)
+    setTab('Watchlist')
+    setSearchOpen(false)
+  }
 
   async function acceptTrade(item: Opportunity) {
     const signal = item.signal
@@ -100,9 +186,19 @@ function App() {
     { name: 'Overview', icon: LayoutDashboard }, { name: 'Watchlist', icon: Compass },
     { name: 'Paper journal', icon: BookOpen, badge: activeTrades.length ? String(activeTrades.length) : undefined },
     { name: 'Backtest', icon: FileChartColumnIncreasing }, { name: 'Model health', icon: Activity },
+    { name: 'Settings', icon: Settings2 },
   ]
   const displayItems = tab === 'Watchlist' ? opportunities : opportunities.slice(0, 5)
   const n = (symbol: string) => overview?.indices.find(index => index.name === symbol)
+
+  if (!authReady) return <main className="auth-shell"><div className="auth-loading"><span className="loader"/> Checking your sign-in…</div></main>
+  if (!authUser) return <AuthPage/>
+
+  async function signOut() {
+    if (!supabase) return
+    const { error: signOutError } = await supabase.auth.signOut()
+    if (signOutError) setError('Could not sign out. Please try again.')
+  }
 
   return (
     <div className="app-shell">
@@ -112,14 +208,30 @@ function App() {
         <div className="nav-label">WORKSPACE</div>
         <nav className="main-nav">{nav.map(item => <button className={`nav-item ${tab === item.name ? 'active' : ''}`} key={item.name} onClick={() => { setTab(item.name); setMobileNav(false) }}><item.icon size={17} strokeWidth={1.8}/><span>{item.name}</span>{item.badge && <em>{item.badge}</em>}{tab === item.name && <i/>}</button>)}</nav>
         <div className="nav-label market-label">MARKET</div>
-        <button className="nav-item muted-nav"><TrendingUp size={17} strokeWidth={1.8}/><span>NSE equities</span><span className="live-dot"/></button>
-        <div className="sidebar-bottom"><div className="risk-card"><div className="risk-card-top"><ShieldCheck size={16}/><span>Risk guardrails</span><span className="guard-live">ON</span></div><p>Paper only · no broker connected</p><div className="risk-divider"/><div className="risk-stat"><span>Risk per trade</span><b>{settings?.paper_risk_percent ?? '—'}% <ChevronDown size={13}/></b></div></div><button className="help-link"><CircleHelp size={16}/> Help & documentation <ExternalLink size={13}/></button><div className="profile-row"><div className="profile-avatar">TR</div><div><b>Personal account</b><small>Local workspace</small></div><MoreHorizontal size={18}/></div></div>
+        <button className={`nav-item muted-nav ${tab === 'Watchlist' ? 'active' : ''}`} onClick={() => { setTab('Watchlist'); setMobileNav(false) }}><TrendingUp size={17} strokeWidth={1.8}/><span>NSE equities</span><span className="live-dot"/></button>
+        <div className="sidebar-bottom"><div className="risk-card"><div className="risk-card-top"><ShieldCheck size={16}/><span>Risk guardrails</span><span className="guard-live">ON</span></div><p>Paper only · no broker connected</p><div className="risk-divider"/><div className="risk-stat"><span>Risk per trade</span><b>{settings?.paper_risk_percent ?? '—'}% <ChevronDown size={13}/></b></div></div><a className="help-link" href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={16}/> Help & documentation <ExternalLink size={13}/></a><div className="profile-row"><div className="profile-avatar">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div><div><b>{authUser.email}</b><small>Private account</small></div><button className="signout-button" onClick={() => void signOut()} aria-label="Sign out" title="Sign out"><LogOut size={15}/></button></div></div>
       </aside>
       {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation"/>}
       <main className="main-area">
-        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button search-button" aria-label="Search"><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications"><Bell size={17}/><span/></button><div className="top-avatar">TD</div></div></header>
+        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button search-button" aria-label="Search watchlist" aria-haspopup="dialog" onClick={() => { setSearchOpen(true); setNotificationsOpen(false) }}><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(open => !open); setSearchOpen(false) }}><Bell size={17}/><span/></button><div className="top-avatar" aria-label="Signed in account">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div>{notificationsOpen && <div className="notification-popover" role="status"><b>Market desk status</b><p>{overview?.data.quality === 'good' ? 'Market data is fresh.' : overview?.data.message ?? 'Waiting for market data.'}</p><p>{enabledSignals ? `${enabledSignals} enabled paper setup${enabledSignals === 1 ? '' : 's'} available.` : 'No paper setups currently meet all signal checks.'}</p><button onClick={() => { setNotificationsOpen(false); void refresh(true) }}><RefreshCw size={13}/> Refresh data</button></div>}</div></header>
+        {searchOpen && <div className="search-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setSearchOpen(false) }}>
+          <section className="search-dialog" role="dialog" aria-modal="true" aria-labelledby="search-title">
+            <div className="search-dialog-heading"><h2 id="search-title">Search NSE watchlist</h2><button className="icon-button" onClick={() => setSearchOpen(false)} aria-label="Close search"><X size={18}/></button></div>
+            <label className="search-input-wrap"><Search size={17}/><input ref={searchInput} value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search company or symbol…" /><kbd>ESC</kbd></label>
+            <div className="search-results" role="listbox" aria-label="Watchlist results">
+              {searchResults.map(item => {
+                const opportunity = opportunities.find(candidate => candidate.symbol === item.symbol)
+                return <button key={item.symbol} role="option" aria-selected={selected?.symbol === item.symbol} onClick={() => selectSearchResult(item.symbol)}>
+                  <span><b>{item.symbol.replace('.NS', '')}</b><small>{item.company}</small></span>
+                  <span className={`search-signal ${(opportunity?.signal.direction ?? 'WAIT').toLowerCase()}`}>{opportunity?.signal.direction ?? 'WAIT'}</span>
+                </button>
+              })}
+              {!searchResults.length && <p className="search-empty">No watchlist symbols match “{searchQuery}”.</p>}
+            </div>
+            <div className="search-dialog-footer">Choose a symbol to view its setup · Ctrl/⌘ K to open · Esc to close</div>
+          </section>
+        </div>}
         <div className="page-content">
-          {settings?.storage_persistent === false && <div className="storage-banner"><ShieldCheck size={16}/><span><b>Temporary paper journal storage.</b> Vercel's local database is ephemeral and may not be shared between requests. Do not rely on it to keep trade records.</span></div>}
           {error && <div className="error-banner"><CircleHelp size={17}/><div><b>One or more dashboard services could not be reached.</b> {error} Verify the API connection; no signals are being fabricated.</div><button onClick={() => void refresh(true)}><RefreshCw size={14}/> Retry</button></div>}
           {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
           {tab === 'Overview' || tab === 'Watchlist' ? <>
@@ -158,7 +270,7 @@ function App() {
               <div className="panel"><div className="panel-heading"><div><h3>Paper journal</h3><p>Your decisions, tracked without risk</p></div><button className="text-button" onClick={() => setTab('Paper journal')}>View all <ArrowUpRight size={14}/></button></div>{trades.length ? <div className="journal-list">{trades.slice(0, 3).map(trade => <div className="journal-row" key={trade.id}><div className={`mini-direction ${trade.direction.toLowerCase()}`}>{trade.direction === 'BUY' ? <ArrowUpRight size={14}/> : <ArrowDownRight size={14}/>}</div><div className="journal-name"><b>{trade.symbol.replace('.NS', '')}</b><span>{trade.direction} · {trade.quantity} shares</span></div><div className="journal-result"><b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{trade.pnl == null ? 'Open' : money(trade.pnl, 0)}</b><span>{trade.status === 'open' ? <button className="close-trade" onClick={() => void closeTrade(trade)}>Close</button> : trade.status}</span></div></div>)}</div> : <div className="journal-empty"><span>No paper trades yet.</span><span>Accept a live-validated setup to start your journal.</span></div>}<div className="journal-footer"><span>Closed trades</span><b>{performance?.closed_trades ?? 0}</b><span>Win rate</span><b>{performance?.win_rate == null ? '—' : `${(performance.win_rate * 100).toFixed(0)}%`}</b><span>Net P&L</span><b className={(performance?.net_pnl ?? 0) >= 0 ? 'positive' : 'negative'}>{money(performance?.net_pnl, 0)}</b></div></div>
             </section>
             <footer className="disclaimer"><ShieldCheck size={14}/><span>Decision support only. Probabilities are historical frequencies, not guarantees. Data may be delayed; verify independently. No broker execution.</span><button>Read risk disclosure <ExternalLink size={12}/></button></footer>
-          </> : tab === 'Paper journal' ? <JournalPage trades={trades} performance={performance} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000}/> : <PlaceholderPage tab={tab}/>}
+          </> : tab === 'Paper journal' ? <JournalPage trades={trades} performance={performance} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
         </div>
       </main>
     </div>
@@ -186,12 +298,39 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
   return <div className="metric-card"><div className="metric-label">{label}<span>{icon}</span></div><b>{value}</b><small>Paper performance only</small></div>
 }
 
-function BacktestPage({ symbols, initialCapital }: { symbols: string[]; initialCapital: number }) {
+function SettingsPage({ settings, onSave }: {
+  settings: { paper_capital_inr: number; paper_risk_percent: number } | null
+  onSave: (value: { paper_capital_inr: number; paper_risk_percent: number }) => Promise<void>
+}) {
+  const [capital, setCapital] = useState(settings?.paper_capital_inr ?? 100_000)
+  const [risk, setRisk] = useState(settings?.paper_risk_percent ?? 0.5)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!settings) return
+    setCapital(settings.paper_capital_inr)
+    setRisk(settings.paper_risk_percent)
+  }, [settings])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try { await onSave({ paper_capital_inr: capital, paper_risk_percent: risk }) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Settings could not be saved.') }
+    finally { setBusy(false) }
+  }
+
+  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> PERSONAL WORKSPACE</div><h1>Risk settings</h1><p className="welcome-sub">These paper-trading defaults are private to your signed-in account.</p></div></div><form className="panel settings-form" onSubmit={event => void submit(event)}><div className="panel-heading"><div><h3>Paper risk limits</h3><p>Used to size paper setups; not connected to a broker.</p></div><span className="journal-mode"><ShieldCheck size={13}/> Private to your account</span></div><label>REFERENCE CAPITAL (₹)<input type="number" min="1" max="100000000" step="1000" required value={capital} onChange={event => setCapital(Number(event.target.value))}/><small>Position sizes are calculated from this paper capital amount.</small></label><label>MAXIMUM RISK PER TRADE (%)<input type="number" min=".01" max="5" step=".05" required value={risk} onChange={event => setRisk(Number(event.target.value))}/><small>Maximum 5% per trade. A smaller risk is generally more conservative.</small></label><div className="settings-risk-preview"><ShieldCheck size={15}/><span>Maximum paper risk per trade</span><b>{money(capital * risk / 100, 0)}</b></div>{error && <div className="backtest-error" role="alert">{error}</div>}<button className="paper-accept settings-save" disabled={busy}>{busy ? 'Saving…' : 'Save personal settings'}</button></form><div className="coming-note settings-privacy"><ShieldCheck size={16}/><span>Your trades and risk settings are stored in Supabase and scoped by database row-level security to your account. Use a strong, unique password and enable email confirmation in Supabase Auth.</span></div></>
+}
+
+function BacktestPage({ symbols, initialCapital, initialRisk }: { symbols: string[]; initialCapital: number; initialRisk: number }) {
   const [symbol, setSymbol] = useState(symbols[0] ?? 'RELIANCE.NS')
   const [start, setStart] = useState(() => indiaDate(new Date(Date.now() - 30 * 86_400_000)))
   const [end, setEnd] = useState(() => indiaDate(new Date()))
   const [capital, setCapital] = useState(initialCapital)
-  const [risk, setRisk] = useState(0.5)
+  const [risk, setRisk] = useState(initialRisk)
   const [brokerage, setBrokerage] = useState(0.03)
   const [slippage, setSlippage] = useState(0.02)
   const [result, setResult] = useState<BacktestResult | null>(null)
@@ -232,7 +371,10 @@ function EquityCurve({ values }: { values: BacktestResult['equity_curve'] }) {
 }
 
 function PlaceholderPage({ tab }: { tab: Tab }) {
-  return <div className="coming-soon"><div className="coming-icon">{tab === 'Model health' ? <Activity size={24}/> : <SlidersHorizontal size={24}/>}</div><div className="eyebrow"><span className="eyebrow-dot"/> MVP ROADMAP</div><h1>{tab}</h1><p>No trained or calibrated machine-learning model is shipped in this MVP. Probabilities are withheld until enough historical analogues are available.</p><div className="roadmap-tag"><Clock3 size={14}/> Not yet implemented</div><div className="coming-note"><ShieldCheck size={16}/><span>Nothing is simulated or presented as completed performance. This section will become available when its data and validation requirements are met.</span></div><a href="/api/docs" target="_blank" rel="noreferrer">Explore the API documentation <ExternalLink size={14}/></a></div>
+  if (tab === 'Model health') {
+    return <div className="coming-soon model-health-page"><div className="coming-icon"><Activity size={24}/></div><div className="eyebrow"><span className="eyebrow-dot"/> SIGNAL TRANSPARENCY</div><h1>Model health</h1><p>This MVP does not train or deploy a machine-learning model. Live BUY/SELL candidates come from fixed EMA, VWAP, RSI, and multi-timeframe rules.</p><div className="model-health-grid"><section><b>What produces a direction?</b><span>BUY/SELL requires fresh completed five-minute bars, regular NSE market hours, aligned EMA20/EMA50 and VWAP, RSI confirmation, and matching 15-minute trend.</span></section><section><b>What does the percentage mean?</b><span>It is the raw target-before-stop frequency for prior matching setups—not model confidence or calibrated accuracy. It is withheld until at least 30 resolved examples exist.</span></section><section><b>When is a signal tradable in paper mode?</b><span>Only when the sample threshold, data-quality checks, and configured risk-based position sizing all pass. Otherwise the setup remains WAIT.</span></section><section><b>How should accuracy be validated?</b><span>Use out-of-sample, walk-forward results with realistic costs and enough trades. The current fixed-rule backtest is not an ML training or validation report.</span></section></div><div className="coming-note"><ShieldCheck size={16}/><span>No accuracy claim is made until a model is trained, calibrated, and evaluated on unseen data.</span></div></div>
+  }
+  return <div className="coming-soon"><div className="coming-icon"><SlidersHorizontal size={24}/></div><div className="eyebrow"><span className="eyebrow-dot"/> MVP ROADMAP</div><h1>{tab}</h1><p>No trained or calibrated machine-learning model is shipped in this MVP. Probabilities are withheld until enough historical analogues are available.</p><div className="roadmap-tag"><Clock3 size={14}/> Not yet implemented</div><div className="coming-note"><ShieldCheck size={16}/><span>Nothing is simulated or presented as completed performance. This section will become available when its data and validation requirements are met.</span></div><a href="/api/docs" target="_blank" rel="noreferrer">Explore the API documentation <ExternalLink size={14}/></a></div>
 }
 
 export default App

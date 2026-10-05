@@ -93,6 +93,16 @@ class PaperTrade(BaseModel):
     closed_at: datetime | None
 
 
+class UserSettings(BaseModel):
+    paper_capital_inr: float
+    paper_risk_percent: float
+
+
+class UserSettingsUpdate(BaseModel):
+    paper_capital_inr: float = Field(gt=0, le=100_000_000)
+    paper_risk_percent: float = Field(gt=0, le=5)
+
+
 class BacktestRequest(BaseModel):
     symbol: str = Field(min_length=1, max_length=30)
     start: datetime

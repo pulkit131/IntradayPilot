@@ -1,21 +1,21 @@
 from datetime import datetime, timezone
 import logging
-import os
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth import AuthenticatedUser, require_user
 from app.config import get_settings
-from app.database import connect
 from app.providers.yahoo import INDEX_SYMBOLS, SOURCE, UNIVERSE, fetch_backtest_history, fetch_history, fetch_index
 from app.schemas import (
     BacktestRequest, DataStatus, MarketIndex, Opportunity, OpportunitiesResponse, Overview,
-    PaperTrade, PaperTradeCreate, PaperTradeUpdate,
+    PaperTrade, PaperTradeCreate, PaperTradeUpdate, UserSettings, UserSettingsUpdate,
 )
 from app.services.analysis import analyze, data_status, timeframe_trends
 from app.indicators.technical import add_indicators
+from app.services.supabase import rest_request
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[get_settings().frontend_origin, "http://localhost:5173"],
-    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "PUT", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -40,14 +40,53 @@ def health() -> dict[str, str]:
     return {"status": "ok", "mode": "paper-trading-only"}
 
 
-@app.get("/api/settings")
-def trading_settings() -> dict[str, float | bool]:
+async def _user_settings(user: AuthenticatedUser) -> UserSettings:
     settings = get_settings()
-    return {
-        "paper_capital_inr": settings.paper_capital_inr,
-        "paper_risk_percent": settings.paper_risk_percent,
-        "storage_persistent": os.getenv("VERCEL") != "1",
-    }
+    rows = await rest_request(
+        "GET", "user_settings", user,
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent", "limit": "1"},
+    )
+    if not rows:
+        await rest_request(
+            "POST", "user_settings", user,
+            query={"on_conflict": "user_id"},
+            payload={
+                "user_id": user.id,
+                "paper_capital_inr": settings.paper_capital_inr,
+                "paper_risk_percent": settings.paper_risk_percent,
+            },
+            prefer="resolution=ignore-duplicates,return=minimal",
+        )
+        rows = await rest_request(
+            "GET", "user_settings", user,
+            query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent", "limit": "1"},
+        )
+    if not rows:
+        raise HTTPException(status_code=502, detail="Could not load personal risk settings.")
+    return UserSettings.model_validate(rows[0])
+
+
+@app.get("/api/settings", response_model=UserSettings)
+async def trading_settings(user: AuthenticatedUser = Depends(require_user)) -> UserSettings:
+    return await _user_settings(user)
+
+
+@app.put("/api/settings", response_model=UserSettings)
+async def update_trading_settings(
+    payload: UserSettingsUpdate,
+    user: AuthenticatedUser = Depends(require_user),
+) -> UserSettings:
+    await _user_settings(user)
+    rows = await rest_request(
+        "PATCH", "user_settings",
+        user,
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent"},
+        payload={**payload.model_dump(), "updated_at": datetime.now(timezone.utc).isoformat()},
+        prefer="return=representation",
+    )
+    if not rows:
+        raise HTTPException(status_code=502, detail="Could not save personal risk settings.")
+    return UserSettings.model_validate(rows[0])
 
 
 @app.get("/api/overview", response_model=Overview)
@@ -89,14 +128,22 @@ def market_overview() -> Overview:
 
 
 @app.get("/api/opportunities", response_model=OpportunitiesResponse)
-def opportunities() -> OpportunitiesResponse:
+async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> OpportunitiesResponse:
+    settings = await _user_settings(user)
     rows: list[Opportunity] = []
     for symbol, company in UNIVERSE:
         try:
             frame = fetch_history(symbol)
             if frame.empty:
                 raise ValueError("Provider returned no bars")
-            rows.append(analyze(symbol, company, frame))
+            item = analyze(
+                symbol,
+                company,
+                frame,
+                capital=settings.paper_capital_inr,
+                risk_percent=settings.paper_risk_percent,
+            )
+            rows.append(item)
         except Exception as exc:
             logger.warning("Analysis unavailable for %s: %s", symbol, exc)
             rows.append(Opportunity(
@@ -108,7 +155,7 @@ def opportunities() -> OpportunitiesResponse:
                       "quality": "unavailable", "message": "Data unavailable — signal disabled."},
             ))
     rows.sort(key=lambda item: (item.data.quality == "good", item.opportunity_score or 0), reverse=True)
-    return OpportunitiesResponse(opportunities=rows[:5], updated_at=datetime.now(timezone.utc))
+    return OpportunitiesResponse(opportunities=rows, updated_at=datetime.now(timezone.utc))
 
 
 @app.get("/api/universe")
@@ -254,64 +301,77 @@ def run_backtest(request: BacktestRequest) -> dict[str, Any]:
     }
 
 
-def _trade_row(row: Any) -> PaperTrade:
-    return PaperTrade(
-        id=row["id"], symbol=row["symbol"], direction=row["direction"], entry=row["entry"],
-        stop_loss=row["stop_loss"], target=row["target"], quantity=row["quantity"],
-        signal_reason=row["signal_reason"], status=row["status"], exit_price=row["exit_price"],
-        pnl=row["pnl"], created_at=datetime.fromisoformat(row["created_at"]).replace(tzinfo=timezone.utc),
-        closed_at=datetime.fromisoformat(row["closed_at"]).replace(tzinfo=timezone.utc) if row["closed_at"] else None,
-    )
+def _trade_model(row: dict[str, Any]) -> PaperTrade:
+    return PaperTrade.model_validate(row)
 
 
 @app.get("/api/trades", response_model=list[PaperTrade])
-def list_trades() -> list[PaperTrade]:
-    with connect() as connection:
-        rows = connection.execute("SELECT * FROM paper_trades ORDER BY id DESC LIMIT 200").fetchall()
-    return [_trade_row(row) for row in rows]
+async def list_trades(user: AuthenticatedUser = Depends(require_user)) -> list[PaperTrade]:
+    rows = await rest_request(
+        "GET", "paper_trades", user,
+        query={"select": "*", "order": "created_at.desc", "limit": "200"},
+    )
+    return [_trade_model(row) for row in rows]
 
 
 @app.post("/api/trades", response_model=PaperTrade, status_code=201)
-def create_trade(payload: PaperTradeCreate) -> PaperTrade:
+async def create_trade(
+    payload: PaperTradeCreate,
+    user: AuthenticatedUser = Depends(require_user),
+) -> PaperTrade:
     if (payload.direction == "BUY" and not payload.stop_loss < payload.entry < payload.target) or (
         payload.direction == "SELL" and not payload.target < payload.entry < payload.stop_loss
     ):
         raise HTTPException(status_code=422, detail="Entry, stop, and target levels do not match the trade direction.")
-    with connect() as connection:
-        cursor = connection.execute(
-            """INSERT INTO paper_trades(symbol,direction,entry,stop_loss,target,quantity,signal_reason)
-               VALUES(?,?,?,?,?,?,?)""",
-            (payload.symbol.upper(), payload.direction, payload.entry, payload.stop_loss,
-             payload.target, payload.quantity, payload.signal_reason),
-        )
-        row = connection.execute("SELECT * FROM paper_trades WHERE id=?", (cursor.lastrowid,)).fetchone()
-    return _trade_row(row)
+    rows = await rest_request(
+        "POST", "paper_trades", user,
+        payload={**payload.model_dump(), "symbol": payload.symbol.upper()},
+        prefer="return=representation",
+    )
+    if not rows:
+        raise HTTPException(status_code=502, detail="Paper trade was not saved.")
+    return _trade_model(rows[0])
 
 
 @app.patch("/api/trades/{trade_id}", response_model=PaperTrade)
-def close_trade(trade_id: int, payload: PaperTradeUpdate) -> PaperTrade:
-    with connect() as connection:
-        row = connection.execute("SELECT * FROM paper_trades WHERE id=?", (trade_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Paper trade not found.")
-        if row["status"] != "open":
-            raise HTTPException(status_code=409, detail="Paper trade is already closed.")
-        if payload.status == "target":
-            reached = payload.exit_price >= row["target"] if row["direction"] == "BUY" else payload.exit_price <= row["target"]
-            if not reached:
-                raise HTTPException(status_code=422, detail="Exit price has not reached the paper target.")
-        if payload.status == "stop":
-            reached = payload.exit_price <= row["stop_loss"] if row["direction"] == "BUY" else payload.exit_price >= row["stop_loss"]
-            if not reached:
-                raise HTTPException(status_code=422, detail="Exit price has not reached the paper stop.")
-        pnl = ((payload.exit_price - row["entry"]) if row["direction"] == "BUY"
-               else (row["entry"] - payload.exit_price)) * row["quantity"]
-        connection.execute(
-            "UPDATE paper_trades SET status=?,exit_price=?,pnl=?,closed_at=CURRENT_TIMESTAMP WHERE id=?",
-            (payload.status, payload.exit_price, pnl, trade_id),
-        )
-        updated = connection.execute("SELECT * FROM paper_trades WHERE id=?", (trade_id,)).fetchone()
-    return _trade_row(updated)
+async def close_trade(
+    trade_id: int,
+    payload: PaperTradeUpdate,
+    user: AuthenticatedUser = Depends(require_user),
+) -> PaperTrade:
+    rows = await rest_request(
+        "GET", "paper_trades", user,
+        query={"id": f"eq.{trade_id}", "select": "*", "limit": "1"},
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Paper trade not found.")
+    row = rows[0]
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="Paper trade is already closed.")
+    if payload.status == "target":
+        reached = payload.exit_price >= row["target"] if row["direction"] == "BUY" else payload.exit_price <= row["target"]
+        if not reached:
+            raise HTTPException(status_code=422, detail="Exit price has not reached the paper target.")
+    if payload.status == "stop":
+        reached = payload.exit_price <= row["stop_loss"] if row["direction"] == "BUY" else payload.exit_price >= row["stop_loss"]
+        if not reached:
+            raise HTTPException(status_code=422, detail="Exit price has not reached the paper stop.")
+    pnl = ((payload.exit_price - row["entry"]) if row["direction"] == "BUY"
+           else (row["entry"] - payload.exit_price)) * row["quantity"]
+    updated = await rest_request(
+        "PATCH", "paper_trades", user,
+        query={"id": f"eq.{trade_id}", "status": "eq.open", "select": "*"},
+        payload={
+            "status": payload.status,
+            "exit_price": payload.exit_price,
+            "pnl": pnl,
+            "closed_at": datetime.now(timezone.utc).isoformat(),
+        },
+        prefer="return=representation",
+    )
+    if not updated:
+        raise HTTPException(status_code=409, detail="Paper trade was already closed.")
+    return _trade_model(updated[0])
 
 
 @app.get("/api/news")
@@ -321,20 +381,22 @@ def news() -> dict[str, Any]:
 
 
 @app.get("/api/performance")
-def performance() -> dict[str, Any]:
-    with connect() as connection:
-        rows = connection.execute("SELECT status,pnl FROM paper_trades WHERE status!='open'").fetchall()
-        open_count = connection.execute("SELECT COUNT(*) FROM paper_trades WHERE status='open'").fetchone()[0]
-    values = [row["pnl"] for row in rows if row["pnl"] is not None]
+async def performance(user: AuthenticatedUser = Depends(require_user)) -> dict[str, Any]:
+    rows = await rest_request(
+        "GET", "paper_trades", user,
+        query={"select": "status,pnl", "limit": "10000"},
+    )
+    closed = [row for row in rows if row["status"] != "open"]
+    values = [float(row["pnl"]) for row in closed if row["pnl"] is not None]
     wins = sum(value > 0 for value in values)
     losses = sum(value < 0 for value in values)
     gross_profit = sum(value for value in values if value > 0)
     gross_loss = abs(sum(value for value in values if value < 0))
     return {
-        "closed_trades": len(values), "wins": wins, "losses": losses,
+        "closed_trades": len(closed), "wins": wins, "losses": losses,
         "win_rate": wins / len(values) if values else None,
         "net_pnl": sum(values),
         "profit_factor": gross_profit / gross_loss if gross_loss else None,
-        "open_trades": open_count,
+        "open_trades": sum(row["status"] == "open" for row in rows),
         "model_metrics": None,
     }
