@@ -49,3 +49,11 @@ This is a record of meaningful product and engineering choices made while buildi
 | Show both target-first share across all resolved outcomes and target rate excluding timeouts. | These answer different questions. Naming both avoids presenting timeouts as stop hits or silently dropping them. |
 | Explain R, pending/unknown outcomes, strategy version, and the same-session horizon in Model health. | Users need plain-language definitions and collection context before interpreting small per-account samples. |
 | Describe backtests as historical what-if simulations and explain fixed entry/stop/target mechanics and metric meanings in the UI. | It clarifies the role of a backtest without implying it predicts live performance or trains the current rules. |
+
+## 2026-10-05 — Dark mode
+
+| Decision | Reason |
+| --- | --- |
+| Put an accessible sun/moon toggle in the top bar and remember the preference in local storage. | The control is easy to find, exposes its state to assistive technology, and persists across reloads without adding account-specific settings or database schema. |
+| Scope dark-theme styles to the app shell's `data-theme` attribute instead of replacing the existing light theme. | The current light appearance remains unchanged by default; narrowly scoped overrides reduce risk to existing styling. |
+| Pass the theme state into the chart and update chart colors when it changes. | The canvas-based chart does not inherit CSS colors, so it must be explicitly redrawn to avoid a bright chart panel inside the dark UI. |

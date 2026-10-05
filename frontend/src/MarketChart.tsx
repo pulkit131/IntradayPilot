@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createChart, ColorType, CandlestickSeries, HistogramSeries, LineSeries, type UTCTimestamp } from 'lightweight-charts'
 import type { Opportunity } from './types'
 
-export default function MarketChart({ selected }: { selected: Opportunity | null }) {
+export default function MarketChart({ selected, darkMode = false }: { selected: Opportunity | null; darkMode?: boolean }) {
   const container = useRef<HTMLDivElement>(null)
   const [chartError, setChartError] = useState(false)
 
@@ -13,10 +13,14 @@ export default function MarketChart({ selected }: { selected: Opportunity | null
     const chart = createChart(container.current, {
       width: container.current.clientWidth,
       height: 266,
-      layout: { background: { type: ColorType.Solid, color: '#ffffff' }, textColor: '#7c8498', fontFamily: 'DM Sans, sans-serif' },
-      grid: { vertLines: { color: '#f2f3f7' }, horzLines: { color: '#f2f3f7' } },
-      rightPriceScale: { borderColor: '#edf0f5' },
-      timeScale: { borderColor: '#edf0f5', timeVisible: true, secondsVisible: false },
+      layout: {
+        background: { type: ColorType.Solid, color: darkMode ? '#1b202c' : '#ffffff' },
+        textColor: darkMode ? '#a4adbd' : '#7c8498',
+        fontFamily: 'DM Sans, sans-serif',
+      },
+      grid: { vertLines: { color: darkMode ? '#2a3040' : '#f2f3f7' }, horzLines: { color: darkMode ? '#2a3040' : '#f2f3f7' } },
+      rightPriceScale: { borderColor: darkMode ? '#343c4d' : '#edf0f5' },
+      timeScale: { borderColor: darkMode ? '#343c4d' : '#edf0f5', timeVisible: true, secondsVisible: false },
       crosshair: { vertLine: { color: '#a0a9bd', labelBackgroundColor: '#191f31' }, horzLine: { color: '#a0a9bd', labelBackgroundColor: '#191f31' } },
     })
     const candles = chart.addSeries(CandlestickSeries, {
@@ -71,7 +75,7 @@ export default function MarketChart({ selected }: { selected: Opportunity | null
     })
     observer.observe(container.current)
     return () => { active = false; observer.disconnect(); chart.remove() }
-  }, [selected])
+  }, [selected, darkMode])
 
   if (!selected || selected.data.quality !== 'good' || chartError) {
     return <div className="chart-empty"><div className="chart-empty-icon">⌁</div><strong>Chart data unavailable</strong><span>Fresh intraday bars will appear here when the provider is reachable.</span></div>

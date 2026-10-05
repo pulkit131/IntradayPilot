@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  Activity, ArrowDownRight, ArrowUpRight, Bell, BookOpen, ChevronDown, CircleHelp,
+  Activity, ArrowDownRight, ArrowUpRight, Bell, BookOpen, ChevronDown, CircleHelp, Moon, Sun,
   Clock3, Command, Compass, ExternalLink, FileChartColumnIncreasing,
   LayoutDashboard, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, Search, Settings2, ShieldCheck,
   SlidersHorizontal, Sparkles, TrendingDown, TrendingUp, X,
@@ -14,6 +14,7 @@ import type { Opportunity, Overview, PaperEvaluation, PaperEvaluationMetric, Pap
 import type { User } from '@supabase/supabase-js'
 import './evaluation.css'
 import './model-health.css'
+import './dark-mode.css'
 
 type Tab = 'Overview' | 'Watchlist' | 'Paper journal' | 'Backtest' | 'Model health' | 'Settings'
 
@@ -25,6 +26,7 @@ const indiaDate = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: '
 
 function App() {
   const [tab, setTab] = useState<Tab>('Overview')
+  const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem('marketdesk-theme') === 'dark')
   const [authUser, setAuthUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -45,6 +47,10 @@ function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const authUserId = useRef<string | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    window.localStorage.setItem('marketdesk-theme', darkMode ? 'dark' : 'light')
+  }, [darkMode])
 
   useEffect(() => {
     if (!supabase) {
@@ -215,7 +221,7 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={darkMode ? 'dark' : 'light'}>
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
         <div className="brand"><div className="brand-mark"><span /><span /><span /></div><div className="brand-copy"><b>market<span>desk</span></b><small>INTRADAY INTELLIGENCE</small></div><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation"><X size={18}/></button></div>
         <div className="workspace-switch"><div className="workspace-avatar">P</div><div><b>Personal workspace</b><small>Paper trading</small></div><ChevronDown size={15}/></div>
@@ -227,7 +233,7 @@ function App() {
       </aside>
       {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation"/>}
       <main className="main-area">
-        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button search-button" aria-label="Search watchlist" aria-haspopup="dialog" onClick={() => { setSearchOpen(true); setNotificationsOpen(false) }}><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(open => !open); setSearchOpen(false) }}><Bell size={17}/><span/></button><div className="top-avatar" aria-label="Signed in account">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div>{notificationsOpen && <div className="notification-popover" role="status"><b>Market desk status</b><p>{overview?.data.quality === 'good' ? 'Market data is fresh.' : overview?.data.message ?? 'Waiting for market data.'}</p><p>{enabledSignals ? `${enabledSignals} enabled paper setup${enabledSignals === 1 ? '' : 's'} available.` : 'No paper setups currently meet all signal checks.'}</p><button onClick={() => { setNotificationsOpen(false); void refresh(true) }}><RefreshCw size={13}/> Refresh data</button></div>}</div></header>
+        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button theme-toggle" type="button" aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} aria-pressed={darkMode} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode(mode => !mode)}>{darkMode ? <Sun size={17}/> : <Moon size={17}/>}</button><button className="icon-button search-button" aria-label="Search watchlist" aria-haspopup="dialog" onClick={() => { setSearchOpen(true); setNotificationsOpen(false) }}><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(open => !open); setSearchOpen(false) }}><Bell size={17}/><span/></button><div className="top-avatar" aria-label="Signed in account">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div>{notificationsOpen && <div className="notification-popover" role="status"><b>Market desk status</b><p>{overview?.data.quality === 'good' ? 'Market data is fresh.' : overview?.data.message ?? 'Waiting for market data.'}</p><p>{enabledSignals ? `${enabledSignals} enabled paper setup${enabledSignals === 1 ? '' : 's'} available.` : 'No paper setups currently meet all signal checks.'}</p><button onClick={() => { setNotificationsOpen(false); void refresh(true) }}><RefreshCw size={13}/> Refresh data</button></div>}</div></header>
         {searchOpen && <div className="search-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setSearchOpen(false) }}>
           <section className="search-dialog" role="dialog" aria-modal="true" aria-labelledby="search-title">
             <div className="search-dialog-heading"><h2 id="search-title">Search NSE watchlist</h2><button className="icon-button" onClick={() => setSearchOpen(false)} aria-label="Close search"><X size={18}/></button></div>
@@ -276,7 +282,7 @@ function App() {
                 <div className="setup-direction-row"><span className={`signal-badge ${(selected?.signal.direction ?? 'WAIT').toLowerCase()}`}>{selected?.signal.direction === 'BUY' ? <TrendingUp size={14}/> : selected?.signal.direction === 'SELL' ? <TrendingDown size={14}/> : <Activity size={14}/>} {selected?.signal.direction ?? 'WAIT'}</span><span className="setup-status">{selected?.signal.enabled ? 'Setup available' : 'No trade'}</span><span className="opportunity-score">OPPORTUNITY SCORE <b>{selected?.opportunity_score ?? '—'}<small>/100</small></b></span></div>
                 <div className="timeframe-row">{['5m', '15m', '30m', '1h', '1d'].map(frame => <span key={frame}><small>{frame}</small><b className={(selected?.timeframe_trend[frame] ?? 'Unavailable').toLowerCase()}>{selected?.timeframe_trend[frame] ?? '—'}</b></span>)}</div>
                 <div className="price-chart-heading"><div><span>LAST TRADED</span><b>{money(selected?.price)}</b></div><span className={selected?.change_percent != null && selected.change_percent >= 0 ? 'positive' : 'negative'}>{percent(selected?.change_percent)}</span><span className="chart-timeframe">5m <ChevronDown size={12}/></span></div>
-                <div className="chart-wrap"><MarketChart selected={selected}/></div>
+                <div className="chart-wrap"><MarketChart selected={selected} darkMode={darkMode}/></div>
                 <div className="chart-legend"><span><i className="legend-candle"/>Price</span><span><i className="legend-volume"/>Volume</span><span><i className="legend-ema"/>EMA20</span><span><i className="legend-ema50"/>EMA50</span><span><i className="legend-ema100"/>EMA100</span><span><i className="legend-ema200"/>EMA200</span><span><i className="legend-vwap"/>VWAP</span></div>
                 <div className="setup-levels"><div><span>ENTRY ZONE</span><b>{selected?.signal.entry_low ? `${money(selected.signal.entry_low)} – ${money(selected.signal.entry_high)}` : '—'}</b></div><div><span>STOP LOSS</span><b className="level-stop">{money(selected?.signal.stop_loss)}</b></div><div><span>TARGETS 1 / 2 / 3</span><b className="level-target">{selected?.signal.targets.length ? selected.signal.targets.map(level => money(level)).join(' / ') : '—'}</b></div><div><span>RISK / REWARD (T2)</span><b>{selected?.signal.risk_reward ? `1 : ${selected.signal.risk_reward}` : '—'}</b></div></div>
                 <div className="setup-reason"><span className="reason-icon"><Sparkles size={13}/></span><p>{selected?.signal.reason ?? 'Select a stock for setup analysis.'}</p></div>
