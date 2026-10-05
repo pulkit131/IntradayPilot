@@ -77,20 +77,30 @@ function App() {
   const refresh = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true)
     setError('')
-    const outcomes = await Promise.allSettled([
-      api.overview().then(setOverview),
-      api.opportunities().then(scan => {
+    const requests = [
+      ['market overview', api.overview().then(setOverview)],
+      ['signal scan', api.opportunities().then(scan => {
         setOpportunities(scan.opportunities)
         setSelected(current => scan.opportunities.find(item => item.symbol === current?.symbol) ?? scan.opportunities[0] ?? null)
-      }),
-      api.trades().then(setTrades),
-      api.performance().then(setPerformance),
-      api.universe().then(setUniverse),
-      api.settings().then(setSettings),
-    ])
-    const failure = outcomes.find(result => result.status === 'rejected')
-    if (failure?.status === 'rejected') {
-      setError(failure.reason instanceof Error ? failure.reason.message : 'Could not reach one or more dashboard services.')
+      })],
+      ['paper journal', api.trades().then(setTrades)],
+      ['performance', api.performance().then(setPerformance)],
+      ['watchlist', api.universe().then(setUniverse)],
+      ['risk settings', api.settings().then(setSettings)],
+    ] as const
+    const outcomes = await Promise.allSettled(requests.map(([, request]) => request))
+    const failures = outcomes.flatMap((result, index) => result.status === 'rejected'
+      ? [`${requests[index][0]}: ${result.reason instanceof Error ? result.reason.message : 'request failed'}`]
+      : [])
+    if (failures.length) {
+      const health = await api.health().catch(() => null)
+      if (health && !health.supabase_auth_configured) {
+        setError('The backend is running, but Supabase is not configured for authentication and the journal. Add SUPABASE_URL and SUPABASE_ANON_KEY to the Vercel project environment, then redeploy.')
+      } else if (!health) {
+        setError(`${failures.join(' · ')} · The API health check also failed; verify the Vercel backend deployment and function logs.`)
+      } else {
+        setError(failures.join(' · '))
+      }
     }
     setLoading(false)
     setRefreshing(false)

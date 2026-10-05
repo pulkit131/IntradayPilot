@@ -117,6 +117,25 @@ def test_personal_journal_endpoint_rejects_missing_bearer(monkeypatch):
         get_settings.cache_clear()
 
 
+def test_health_reports_missing_supabase_configuration_without_exposing_values(monkeypatch):
+    from app.config import get_settings
+    from app.main import health
+
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
+    get_settings.cache_clear()
+    try:
+        result = health()
+        assert result == {
+            "status": "degraded",
+            "mode": "paper-trading-only",
+            "supabase_auth_configured": False,
+            "supabase_database_configured": False,
+        }
+    finally:
+        get_settings.cache_clear()
+
+
 def test_stale_data_disables_signal_and_probability():
     frame = sample_bars()
     frame.index = frame.index - timedelta(hours=2)

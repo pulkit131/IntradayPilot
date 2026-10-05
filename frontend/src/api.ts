@@ -30,11 +30,17 @@ async function requestError(response: Response, fallback: string): Promise<Error
 
 async function get<T>(path: string): Promise<T> {
   const response = await request(path)
-  if (!response.ok) throw await requestError(response, `Request failed (${response.status})`)
+  if (!response.ok) throw await requestError(response, `${path} failed (HTTP ${response.status})`)
   return response.json() as Promise<T>
 }
 
 export const api = {
+  health: () => get<{
+    status: 'ok' | 'degraded'
+    mode: string
+    supabase_auth_configured: boolean
+    supabase_database_configured: boolean
+  }>('/api/health'),
   settings: () => get<{ paper_capital_inr: number; paper_risk_percent: number }>('/api/settings'),
   saveSettings: async (payload: { paper_capital_inr: number; paper_risk_percent: number }) => {
     const response = await request('/api/settings', { method: 'PUT', body: JSON.stringify(payload) })

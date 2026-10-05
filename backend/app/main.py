@@ -36,8 +36,15 @@ app.add_middleware(
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "mode": "paper-trading-only"}
+def health() -> dict[str, str | bool]:
+    settings = get_settings()
+    supabase_configured = bool(settings.supabase_url and settings.supabase_anon_key)
+    return {
+        "status": "ok" if supabase_configured else "degraded",
+        "mode": "paper-trading-only",
+        "supabase_auth_configured": supabase_configured,
+        "supabase_database_configured": supabase_configured,
+    }
 
 
 async def _user_settings(user: AuthenticatedUser) -> UserSettings:
