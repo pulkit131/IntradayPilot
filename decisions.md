@@ -1,0 +1,42 @@
+# Implementation decisions
+
+This is a record of meaningful product and engineering choices made while building the paper-trading features and investigating the Settings error. It records the reason for each choice, not every edit.
+
+## 2026-10-05 — Paper-trading evaluation
+
+| Decision | Reason |
+| --- | --- |
+| Record one compact observation per signed-in user, symbol, completed five-minute bar, and strategy version. | A unique key makes scans repeatable without storing duplicate snapshots on every refresh. Keeping indicator context small avoids turning the app into a market-bar archive. |
+| Record BUY, SELL, and WAIT observations. | Evaluating only accepted trades would hide signals the rules declined to take. WAIT gets hypothetical long/short results so those diagnostics do not masquerade as user trades. |
+| Keep signal evaluation separate from the private paper journal. | A rule outcome and a user-selected paper trade answer different questions; mixing them would distort personal P&L. |
+| Resolve with subsequent same-session provider bars and a fixed 12-bar horizon. | This gives observations a consistent, bounded evaluation window using data the app already fetches. |
+| Count a bar that crosses both stop and target as a stop; leave missing/gapped data unknown. | OHLC bars cannot establish intrabar ordering, and missing data cannot support a trustworthy result. Conservative/unknown outcomes avoid inventing a favorable result. |
+| Use authenticated per-user observations with Supabase RLS rather than public writes or a privileged backend key. | The deployed app only has the public Supabase key. User-scoped writes preserve the existing security model without introducing service-role credentials or unauthenticated mutation endpoints. |
+| Scan and resolve while the authenticated app is active; do not claim unattended processing. | No scheduler/cron service was configured. A public endpoint or unaudited privileged worker would be an unsafe shortcut; the UI documents that scans pause when the app is inactive. |
+| Report sample counts, raw win frequency, expectancy in R, date span, and strategy version; do not auto-adjust the rules. | These values provide inspectable evaluation evidence. They are not a trained model or a promise of predictive accuracy. |
+
+## 2026-10-05 — Daily allocation and paper exits
+
+| Decision | Reason |
+| --- | --- |
+| Add a per-user daily paper allocation separate from reference capital and risk percentage. | Capital determines the per-trade rupee-risk budget, risk percentage limits loss at the stop, and allocation limits open-position notional. Separate inputs explain their different roles. |
+| Treat allocation as India-local-day capacity, while open positions reserve notional across day rollover. | The label reflects the intended trading day; continuing positions still consume capacity and must not be counted as free merely because midnight passed. |
+| Enforce risk and allocation both in the API and a database trigger. | UI-only checks can be bypassed, and API-only checks can race between simultaneous submissions. The database guard serializes against the user's settings row. |
+| Check paper stops and targets only from completed provider bars during authenticated scans. | It provides useful paper-journal automation without representing the app as a broker or a live order monitor. It remains inactive when the app is not scanning. |
+| Resolve stop/target collisions to stop and use the worse bar open for a gap through a stop. | OHLC data cannot show exact execution. Conservative assumed fills avoid overstating simulated performance. |
+| Do not collect login location or build an admin directory as part of these features. | Neither is required for signal evaluation or the paper journal; collecting extra personal data would expand scope and privacy impact. |
+
+## 2026-10-05 — Settings error diagnostics
+
+| Decision | Reason |
+| --- | --- |
+| Include Supabase's HTTP status, error code, database message, and optional hint in backend errors, while logging only method/resource/status/code. | The previous generic 502 concealed actionable causes such as a missing migration. The diagnostic text identifies configuration/schema issues without logging request payloads, bearer tokens, or credentials. |
+| Format non-string API error details in the frontend instead of coercing objects with JavaScript's default string conversion. | FastAPI validation errors can be structured objects/arrays; coercing them directly yields the unhelpful `[object Object]`. |
+| Keep a generic HTTP-status fallback when a response has no readable error detail. | It remains useful for empty, non-JSON, or malformed error responses without masking the original HTTP failure. |
+
+## 2026-10-05 — Documentation
+
+| Decision | Reason |
+| --- | --- |
+| Add separate `flow.md`, `knowledge.md`, and this `decisions.md`. | The user asked for distinct execution flow, capability guidance, and an ongoing rationale log; keeping each focused makes the project easier to understand and maintain. |
+| Document existing limitations alongside features. | The Yahoo Finance data source, active-app scan requirement, approximate paper fills, and lack of model learning materially affect how results should be interpreted. |

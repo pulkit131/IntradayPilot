@@ -1,0 +1,63 @@
+# Application execution flow
+
+This guide follows a typical user action through the browser, API, and Supabase. The primary implementation is in `frontend/src`, `backend/app`, and `backend/migrations`.
+
+## Startup and authentication
+
+1. Vite serves the React app from `frontend/src/main.tsx`, which renders `App`.
+2. `App` calls `initializeAuth` from `frontend/src/auth.ts`.
+3. Auth initialization uses frontend `VITE_SUPABASE_*` values when present; otherwise it calls `GET /api/public-config`. The backend returns only the configured project URL and public anon/publishable key.
+4. `AuthPage` signs users in or registers them through Supabase Auth. The browser retains the Supabase session.
+5. `App` listens for Supabase auth-state changes. For an authenticated user, it calls `refresh` immediately and every 60 seconds while the page is active.
+
+## API authentication and database requests
+
+1. `frontend/src/api.ts` builds requests. `authHeaders` reads the current Supabase access token and sends it as a bearer token.
+2. FastAPI endpoints requiring private data depend on `require_user` (`backend/app/auth.py`).
+3. `require_user` verifies the bearer token with Supabase Auth's `/auth/v1/user` endpoint and constructs an `AuthenticatedUser`.
+4. `backend/app/services/supabase.py:rest_request` calls Supabase PostgREST with the public anon key plus that user's bearer token. Supabase row-level security scopes private rows.
+5. Supabase failures become explicit HTTP errors. The browser's `requestError` converts string or structured FastAPI error details to readable UI messages.
+
+## Dashboard refresh and watchlist evaluation
+
+On each `App.refresh`:
+
+- `api.overview()` calls `GET /api/overview`; `market_overview` fetches the NIFTY 50, BANK NIFTY, and India VIX context from the market provider.
+- `api.opportunities()` calls authenticated `GET /api/opportunities`; `opportunities` loads the user's settings and open paper positions.
+- For each watchlist symbol, `fetch_history` obtains provider OHLCV data. `analyze` in `backend/app/services/analysis.py` checks completed/fresh bars, indicators, market hours, multi-timeframe trend, historical examples, and risk sizing. It returns a BUY/SELL/WAIT opportunity.
+- `make_observation` in `backend/app/services/evaluation.py` builds compact BUY/SELL/WAIT context for the latest completed bar.
+- `_record_and_resolve_observations` in `backend/app/main.py` loads pending rows for that symbol, calls `resolve_row` with subsequent provider bars, updates resolved outcomes, and upserts the current observation. The unique key prevents duplicates on repeat refreshes.
+- `_auto_close_paper_trades` checks subsequent completed bars against open paper trade stops/targets and updates the trade journal when a level is reached. Stop takes precedence on a same-bar collision.
+- `GET /api/evaluation` calls `evaluation_metrics` to summarize the signed-in user's observations. WAIT long and short diagnostics remain separate from BUY/SELL call results and journal P&L.
+- Refresh also loads `GET /api/trades`, `GET /api/performance`, `GET /api/settings`, and `GET /api/universe` for journal, totals, risk limits, and symbols.
+
+Scans, evaluation resolution, and simulated paper exits happen only when the authenticated app refresh runs and the provider supplies usable bars. There is no scheduled worker or Vercel cron.
+
+## Settings and sizing
+
+1. The Settings page in `frontend/src/App.tsx` submits reference paper capital, maximum risk percentage, and daily paper allocation through `api.saveSettings`.
+2. `PUT /api/settings` validates the request using `UserSettingsUpdate`.
+3. The API updates only the signed-in user's `user_settings` row and returns open-position notional used and remaining.
+4. `calculate_position_size` in `backend/app/services/risk.py` caps shares by both risk-at-stop and remaining allocation.
+5. `POST /api/trades` repeats the budget check. The `paper_trade_budget_guard` trigger in migration 002 rechecks it inside Postgres to protect against bypasses/races.
+
+Reference capital × risk percentage gives the per-trade rupee risk budget. Daily allocation is a separate notional cap. Open positions continue to use allocation across India-local date rollover.
+
+## Paper-trade flow
+
+- The user accepts an enabled setup. `acceptTrade` calls `api.openTrade`, which posts to `POST /api/trades`.
+- `create_trade` validates direction/levels, risk, and allocation, then inserts the user-owned row into `paper_trades`.
+- Subsequent authenticated watchlist scans may close it at the first stop/target cross using a conservative assumed bar-based price. A stop/target collision counts as stop; a gap through stop uses the worse open price.
+- A trade can also be closed manually through the journal. `PATCH /api/trades/{trade_id}` calculates P&L and records the exit. These are simulated records only; there is no broker connection/order.
+- `GET /api/performance` summarizes closed rows. WAIT diagnostics and signal outcomes do not enter this personal journal.
+
+## Backtesting
+
+`BacktestPage` submits parameters through `api.backtest` to `POST /api/backtest`. `run_backtest` obtains bounded provider history, computes indicators, simulates the fixed EMA/VWAP rules, sizes positions, applies estimated costs, and returns summary metrics plus an equity curve. The result is a historical simulation, separate from ongoing evaluation observations and personal paper trades.
+
+## Data model and migration order
+
+- Migration 001 creates `paper_trades` and `user_settings`, including user-scoped RLS.
+- Migration 002 adds daily allocation, its budget trigger, and `signal_observations` with RLS and a deduplication key.
+- Supabase Auth owns the account identities. App tables are shared tables keyed by `user_id`, not a separate physical table per account.
+- No market-bar archive, login-location field, service-role key, or shared public signal write endpoint is used.

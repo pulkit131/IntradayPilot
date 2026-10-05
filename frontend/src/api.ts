@@ -21,11 +21,36 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
 async function requestError(response: Response, fallback: string): Promise<Error> {
   if (response.status === 401) return new Error('Your session expired. Please sign in again.')
   try {
-    const body = await response.json() as { detail?: string; message?: string }
-    return new Error(body.detail ?? body.message ?? fallback)
+    const body = await response.json() as { detail?: unknown; message?: unknown }
+    const detail = formatErrorDetail(body.detail) ?? formatErrorDetail(body.message)
+    return new Error(detail ?? `${fallback} (HTTP ${response.status})`)
   } catch {
-    return new Error(fallback)
+    return new Error(`${fallback} (HTTP ${response.status})`)
   }
+}
+
+function formatErrorDetail(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) return value
+  if (Array.isArray(value)) {
+    const messages = value.map(item => {
+      if (!item || typeof item !== 'object') return null
+      const error = item as { msg?: unknown; loc?: unknown }
+      if (typeof error.msg !== 'string') return null
+      const location = Array.isArray(error.loc)
+        ? error.loc.filter(part => typeof part === 'string' || typeof part === 'number').join('.')
+        : ''
+      return location ? `${location}: ${error.msg}` : error.msg
+    }).filter((message): message is string => Boolean(message))
+    return messages.length ? messages.join('; ') : null
+  }
+  if (value && typeof value === 'object') {
+    const error = value as { message?: unknown; hint?: unknown; code?: unknown }
+    const parts = [error.message, error.hint]
+      .filter((part): part is string => typeof part === 'string' && Boolean(part.trim()))
+    if (typeof error.code === 'string' && error.code) parts.unshift(`Error ${error.code}`)
+    return parts.length ? parts.join('. ') : null
+  }
+  return null
 }
 
 async function get<T>(path: string): Promise<T> {

@@ -353,6 +353,53 @@ def test_public_config_requires_supabase_and_only_returns_public_credentials(mon
         raise AssertionError("Expected missing Supabase configuration to fail.")
 
 
+def test_supabase_rest_error_exposes_safe_database_diagnostic(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.auth import AuthenticatedUser
+    from app.config import Settings
+    from app.services import supabase
+
+    monkeypatch.setattr(
+        supabase,
+        "get_settings",
+        lambda: Settings(
+            supabase_url="https://example.supabase.co",
+            supabase_anon_key="public-test-key",
+        ),
+    )
+    real_client = httpx.AsyncClient
+
+    def handler(request):
+        assert request.headers["authorization"].startswith("Bearer ")
+        return httpx.Response(400, json={
+            "code": "42703",
+            "message": "column user_settings.daily_allocation_inr does not exist",
+            "hint": "Apply the database migration.",
+        })
+
+    monkeypatch.setattr(
+        supabase.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    user = AuthenticatedUser(
+        id="11111111-1111-4111-8111-111111111111",
+        access_token="user-session-token",
+    )
+
+    try:
+        asyncio.run(supabase.rest_request("PATCH", "user_settings", user, payload={}))
+    except HTTPException as error:
+        assert error.status_code == 502
+        assert "HTTP 400, code 42703" in error.detail
+        assert "daily_allocation_inr does not exist" in error.detail
+        assert "Apply the database migration." in error.detail
+        assert "user-session-token" not in error.detail
+    else:
+        raise AssertionError("Expected a rejected Supabase request to be reported.")
+
+
 def test_stale_data_disables_signal_and_probability():
     frame = sample_bars()
     frame.index = frame.index - timedelta(hours=2)

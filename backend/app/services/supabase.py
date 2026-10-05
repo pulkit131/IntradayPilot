@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 from urllib.parse import urlencode
 
@@ -6,6 +7,8 @@ from fastapi import HTTPException
 
 from app.auth import AuthenticatedUser
 from app.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 async def rest_request(
@@ -38,7 +41,30 @@ async def rest_request(
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail="Could not reach the personal data store.") from exc
     if response.is_error:
-        raise HTTPException(status_code=502, detail="Supabase rejected the personal data request.")
+        try:
+            error = response.json()
+        except ValueError:
+            error = {}
+        message = error.get("message") if isinstance(error, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        hint = error.get("hint") if isinstance(error, dict) else None
+        parts = [f"Supabase rejected the personal data request (HTTP {response.status_code}"]
+        if isinstance(code, str) and code:
+            parts[0] += f", code {code}"
+        parts[0] += ")."
+        if isinstance(message, str) and message:
+            parts.append(message[:500])
+        if isinstance(hint, str) and hint:
+            parts.append(f"Hint: {hint[:500]}")
+        detail = " ".join(parts)
+        logger.warning(
+            "Supabase REST request failed: method=%s resource=%s status=%s code=%s",
+            method,
+            resource,
+            response.status_code,
+            code if isinstance(code, str) else "unknown",
+        )
+        raise HTTPException(status_code=502, detail=detail)
     if not response.content:
         return None
     try:

@@ -34,6 +34,12 @@ Alternatively, with Docker Compose installed, set the Supabase environment varia
 
 Create a Supabase project and run [`backend/migrations/001_personal_data.sql`](./backend/migrations/001_personal_data.sql), followed by [`backend/migrations/002_allocation_and_evaluation.sql`](./backend/migrations/002_allocation_and_evaluation.sql), in its SQL editor before using accounts, the paper journal, or evaluation panel. The second additive migration adds daily paper allocation enforcement and user-scoped signal observations. Existing users receive a daily allocation equal to their reference paper capital.
 
+## Project guides
+
+- [`flow.md`](./flow.md) traces browser actions through frontend functions, API routes, backend services, and Supabase.
+- [`knowledge.md`](./knowledge.md) summarizes the app's capabilities, limits, database requirements, and suggested usage.
+- [`decisions.md`](./decisions.md) records significant implementation choices and why they were made.
+
 ## Vercel deployment
 
 The root [vercel.json](./vercel.json) configures the frontend and FastAPI backend as two Vercel services on one domain. `/api/*` is routed to the backend and everything else to the frontend. The browser uses relative `/api` requests in production, so no service binding is required: the frontend does not make server-side calls to the backend.
