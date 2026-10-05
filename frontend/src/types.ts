@@ -76,3 +76,29 @@ export type Performance = {
   profit_factor: number | null
   model_metrics: null
 }
+
+export type PaperEvaluationMetric = {
+  resolved_samples: number
+  wins: number
+  win_rate: number | null
+  expectancy_r: number | null
+}
+
+export type PaperEvaluation = {
+  strategy_version: string
+  date_span: { start: string | null; end: string | null }
+  directional: PaperEvaluationMetric
+  wait_long: PaperEvaluationMetric
+  wait_short: PaperEvaluationMetric
+  pending_observations: number
+  note: string
+}
+
+export type RiskSettings = {
+  paper_capital_inr: number
+  paper_risk_percent: number
+  daily_allocation_inr: number
+  daily_allocation_used_inr: number
+  daily_allocation_remaining_inr: number
+  trading_day: string
+}

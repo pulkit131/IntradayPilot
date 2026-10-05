@@ -96,11 +96,16 @@ class PaperTrade(BaseModel):
 class UserSettings(BaseModel):
     paper_capital_inr: float
     paper_risk_percent: float
+    daily_allocation_inr: float
+    daily_allocation_used_inr: float = 0
+    daily_allocation_remaining_inr: float = 0
+    trading_day: str
 
 
 class UserSettingsUpdate(BaseModel):
     paper_capital_inr: float = Field(gt=0, le=100_000_000)
     paper_risk_percent: float = Field(gt=0, le=5)
+    daily_allocation_inr: float = Field(gt=0, le=100_000_000)
 
 
 class BacktestRequest(BaseModel):

@@ -32,7 +32,7 @@ Requirements: Python 3.11+ and Node.js 20+.
 
 Alternatively, with Docker Compose installed, set the Supabase environment variables and run `docker compose up --build` from the project root.
 
-Create a Supabase project and run [`backend/migrations/001_personal_data.sql`](./backend/migrations/001_personal_data.sql) in its SQL editor before using accounts or the paper journal. The SQL creates user-owned tables and row-level security policies.
+Create a Supabase project and run [`backend/migrations/001_personal_data.sql`](./backend/migrations/001_personal_data.sql), followed by [`backend/migrations/002_allocation_and_evaluation.sql`](./backend/migrations/002_allocation_and_evaluation.sql), in its SQL editor before using accounts, the paper journal, or evaluation panel. The second additive migration adds daily paper allocation enforcement and user-scoped signal observations. Existing users receive a daily allocation equal to their reference paper capital.
 
 ## Vercel deployment
 
@@ -50,13 +50,17 @@ Set these Vercel environment variables:
 
 Configure Supabase Auth's site URL and redirect allowlist for the production Vercel domain (and `http://localhost:5173` for local development). Enable email confirmation if desired. The frontend loads Supabase's public URL and anon key from `/api/public-config` at runtime, so frontend build-time `VITE_SUPABASE_*` variables are not required. The key is public by design. The API verifies each bearer token with Supabase, and PostgREST requests use that user's token so database row-level security scopes personal records. Do not expose a service-role key or database password.
 
-The backend includes the project's public URL and publishable key as defaults, so the frontend can initialize authentication without extra Vercel setup. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` in Vercel only when overriding those defaults. After deployment, open `/api/health`; it should return `"status": "ok"` and both `supabase_auth_configured` and `supabase_database_configured` as `true`. Run the migration above in the matching Supabase project before opening the paper journal. If `/api/health` itself returns an error, inspect the backend deployment and function logs in Vercel. An older deployment may still display the temporary local-database warning; the current Supabase-backed version does not use Vercel local storage.
+The backend includes the project's public URL and publishable key as defaults, so the frontend can initialize authentication without extra Vercel setup. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` in Vercel only when overriding those defaults. After deployment, open `/api/health`; it should return `"status": "ok"` and both `supabase_auth_configured` and `supabase_database_configured` as `true`. Run both migrations above in order in the matching Supabase project before opening the paper journal or evaluation panel. If `/api/health` itself returns an error, inspect the backend deployment and function logs in Vercel. An older deployment may still display the temporary local-database warning; the current Supabase-backed version does not use Vercel local storage.
 
 ## Data and safety
 
 The default provider uses Yahoo Finance via `yfinance` for supplementary historical and intraday data. Availability, latency, coverage, and terms are controlled by that upstream provider; this is **not an NSE-authorized real-time feed**. Data responses identify their provider and observed timestamp. An opportunity is `WAIT` and its signal is disabled when a recent five-minute bar is missing/stale, history is insufficient, or a usable historical setup sample is unavailable. No signal percentage is fabricated: target-before-stop probability is shown only when enough completed historical examples exist for the same rule-based setup.
 
 Successful OHLCV responses are cached in memory for 45 seconds to reduce provider load. Cache entries retain the provider's original bar timestamps; failed refreshes do not fall back to stale bars. New signals require completed five-minute bars during NSE regular-session hours.
+
+The paper workspace records deduplicated BUY/SELL/WAIT observations per signed-in user and completed five-minute bar. Subsequent provider bars evaluate directional calls and separate hypothetical long/short WAIT diagnostics over a same-session 12-bar horizon; missing bars remain unknown and bars crossing both levels count conservatively as a stop. These records are evaluation evidence, not an ML model and do not change strategy rules. The authenticated app must remain active for watchlist scans, outcome resolution, and paper stop/target checks; no unattended cron or broker execution is configured. Paper stop/target exits use bar-based assumed prices (a gap through a stop uses the worse bar open), so they are simulations, not guaranteed fills.
+
+The daily paper allocation is a per-user notional cap for currently open paper positions. It is initially set to reference paper capital; open positions reserve their notional, and closing a paper trade releases that amount. Per-trade quantity is additionally limited by the configured risk percentage.
 
 Market levels, indicators, paper trades, and backtests are educational decision-support information, not investment advice. Backtests do not predict live results. Verify data, exchange hours, costs, and position sizes independently. Paper trading only; there is no order execution.
 
@@ -67,9 +71,13 @@ Market levels, indicators, paper trades, and backtests are educational decision-
 - EMA, RSI, MACD, ATR, VWAP, Bollinger Bands, relative volume, pivots, and prior-session levels.
 - Multi-timeframe trend checks, a conservative BUY/SELL/WAIT signal, stop and target levels, risk/reward, and risk-based paper position sizing.
 - Supabase PostgreSQL paper journal with per-user row-level security and personal risk settings.
+- Per-user daily paper allocation; share sizing and database trade creation enforce both per-trade risk and open-position notional limits. The allocation day is India-local; positions still open across a rollover continue to reserve notional.
+- Compact per-user BUY/SELL/WAIT observations deduplicated by completed five-minute bar and fixed strategy version. Subsequent provider bars resolve target/stop collisions conservatively; WAIT long/short diagnostics are reported separately and never enter journal P&L.
 - Responsive market dashboard and candlestick/volume/EMA charts.
 
-The opportunity score is a transparent, technical-only heuristic (EMA/VWAP alignment, RSI, relative volume, and ATR); it is not a predicted return and does not yet measure spreads, traded value, sector strength, or news. The displayed target-before-stop estimate is an **uncalibrated historical frequency**, not an ML-model probability; a trade is disabled until there are at least 30 resolved same-rule examples. Model training, probability calibration, automated news NLP, regime adaptation, and exchange-grade historical backtesting are not represented as implemented.
+The opportunity score is a transparent, technical-only heuristic (EMA/VWAP alignment, RSI, relative volume, and ATR); it is not a predicted return and does not yet measure spreads, traded value, sector strength, or news. The displayed target-before-stop estimate is an **uncalibrated historical frequency**, not an ML-model probability; a trade is disabled until there are at least 30 resolved same-rule examples. The paper evaluation panel summarizes fetched-bar evidence for the fixed strategy; it is not an ML model and does not learn or change rules.
+
+The watchlist is automatically scanned when an authenticated user loads the app and by its existing active-page refresh loop (about once per minute). Evaluation resolution therefore only advances when the app is active and the data provider returns later bars. There is no unattended Vercel cron: adding a public database write path would be unsafe with only the public anon key. Paper positions are not broker orders, and the app does not claim continuous market monitoring or automatically close positions; manual close remains available.
 
 The universe is intentionally a small watchlist, not a complete or official NSE security master. News and licensed real-time feeds are not bundled: the MVP reports news as unavailable instead of inventing headlines. The fixed-rule backtest uses only the provider's available 15-minute history (up to roughly 60 days), avoids overnight holds, enters at the next bar open, conservatively resolves stop/target collisions, and applies configurable brokerage/slippage estimates. It is not a walk-forward ML evaluation, has no parameter optimization, and does not model all exchange charges, market impact, or order-fill uncertainty.
 
@@ -85,6 +93,7 @@ Environment variables (optional):
 | `MARKET_DATA_MAX_AGE_MINUTES` | `20` | Maximum age for signal-eligible five-minute bars |
 | `PAPER_CAPITAL_INR` | `100000` | Initial per-user paper capital |
 | `PAPER_RISK_PERCENT` | `0.5` | Initial per-user maximum risk per paper trade |
+| Daily paper allocation | Reference paper capital | Per-user paper-only daily notional budget; configurable in Settings and stored in `user_settings` |
 | `VITE_SUPABASE_URL` | — | Frontend Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | — | Frontend Supabase public anon/publishable key |
 

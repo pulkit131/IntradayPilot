@@ -1,4 +1,4 @@
-import type { Opportunity, Overview, PaperTrade, Performance } from './types'
+import type { Opportunity, Overview, PaperEvaluation, PaperTrade, Performance, RiskSettings } from './types'
 import { supabase } from './auth'
 
 // Relative requests use the Vercel same-domain /api rewrite in production.
@@ -41,17 +41,18 @@ export const api = {
     supabase_auth_configured: boolean
     supabase_database_configured: boolean
   }>('/api/health'),
-  settings: () => get<{ paper_capital_inr: number; paper_risk_percent: number }>('/api/settings'),
-  saveSettings: async (payload: { paper_capital_inr: number; paper_risk_percent: number }) => {
+  settings: () => get<RiskSettings>('/api/settings'),
+  saveSettings: async (payload: Pick<RiskSettings, 'paper_capital_inr' | 'paper_risk_percent' | 'daily_allocation_inr'>) => {
     const response = await request('/api/settings', { method: 'PUT', body: JSON.stringify(payload) })
     if (!response.ok) throw await requestError(response, 'Could not save your risk settings.')
-    return response.json() as Promise<{ paper_capital_inr: number; paper_risk_percent: number }>
+    return response.json() as Promise<RiskSettings>
   },
   overview: () => get<Overview>('/api/overview'),
   opportunities: () => get<{ opportunities: Opportunity[] }>('/api/opportunities'),
   universe: () => get<{ symbol: string; company: string }[]>('/api/universe'),
   trades: () => get<PaperTrade[]>('/api/trades'),
   performance: () => get<Performance>('/api/performance'),
+  evaluation: () => get<PaperEvaluation>('/api/evaluation'),
   openTrade: async (trade: Pick<PaperTrade, 'symbol' | 'direction' | 'entry' | 'stop_loss' | 'target' | 'quantity' | 'signal_reason'>) => {
     const response = await request('/api/trades', {
       method: 'POST',

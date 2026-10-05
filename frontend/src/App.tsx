@@ -10,8 +10,9 @@ import type { BacktestResult } from './api'
 import AuthPage from './AuthPage'
 import { supabase } from './auth'
 import MarketChart from './MarketChart'
-import type { Opportunity, Overview, PaperTrade, Performance } from './types'
+import type { Opportunity, Overview, PaperEvaluation, PaperTrade, Performance, RiskSettings } from './types'
 import type { User } from '@supabase/supabase-js'
+import './evaluation.css'
 
 type Tab = 'Overview' | 'Watchlist' | 'Paper journal' | 'Backtest' | 'Model health' | 'Settings'
 
@@ -26,11 +27,12 @@ function App() {
   const [authUser, setAuthUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
   const [overview, setOverview] = useState<Overview | null>(null)
-  const [settings, setSettings] = useState<{ paper_capital_inr: number; paper_risk_percent: number } | null>(null)
+  const [settings, setSettings] = useState<RiskSettings | null>(null)
   const [opportunities, setOpportunities] = useState<Opportunity[]>([])
   const [universe, setUniverse] = useState<{ symbol: string; company: string }[]>([])
   const [trades, setTrades] = useState<PaperTrade[]>([])
   const [performance, setPerformance] = useState<Performance | null>(null)
+  const [evaluation, setEvaluation] = useState<PaperEvaluation | null>(null)
   const [selected, setSelected] = useState<Opportunity | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -87,6 +89,7 @@ function App() {
       ['performance', api.performance().then(setPerformance)],
       ['watchlist', api.universe().then(setUniverse)],
       ['risk settings', api.settings().then(setSettings)],
+      ['paper evaluation', api.evaluation().then(setEvaluation)],
     ] as const
     const outcomes = await Promise.allSettled(requests.map(([, request]) => request))
     const failures = outcomes.flatMap((result, index) => result.status === 'rejected'
@@ -219,7 +222,7 @@ function App() {
         <nav className="main-nav">{nav.map(item => <button className={`nav-item ${tab === item.name ? 'active' : ''}`} key={item.name} onClick={() => { setTab(item.name); setMobileNav(false) }}><item.icon size={17} strokeWidth={1.8}/><span>{item.name}</span>{item.badge && <em>{item.badge}</em>}{tab === item.name && <i/>}</button>)}</nav>
         <div className="nav-label market-label">MARKET</div>
         <button className={`nav-item muted-nav ${tab === 'Watchlist' ? 'active' : ''}`} onClick={() => { setTab('Watchlist'); setMobileNav(false) }}><TrendingUp size={17} strokeWidth={1.8}/><span>NSE equities</span><span className="live-dot"/></button>
-        <div className="sidebar-bottom"><div className="risk-card"><div className="risk-card-top"><ShieldCheck size={16}/><span>Risk guardrails</span><span className="guard-live">ON</span></div><p>Paper only · no broker connected</p><div className="risk-divider"/><div className="risk-stat"><span>Risk per trade</span><b>{settings?.paper_risk_percent ?? '—'}% <ChevronDown size={13}/></b></div></div><a className="help-link" href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={16}/> Help & documentation <ExternalLink size={13}/></a><div className="profile-row"><div className="profile-avatar">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div><div><b>{authUser.email}</b><small>Private account</small></div><button className="signout-button" onClick={() => void signOut()} aria-label="Sign out" title="Sign out"><LogOut size={15}/></button></div></div>
+        <div className="sidebar-bottom"><div className="risk-card"><div className="risk-card-top"><ShieldCheck size={16}/><span>Risk guardrails</span><span className="guard-live">ON</span></div><p>Paper only · no broker connected</p><div className="risk-divider"/><div className="risk-stat"><span>Risk per trade</span><b>{settings?.paper_risk_percent ?? '—'}% <ChevronDown size={13}/></b></div><div className="risk-stat"><span>Daily remaining</span><b>{money(settings?.daily_allocation_remaining_inr, 0)}</b></div></div><a className="help-link" href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={16}/> Help & documentation <ExternalLink size={13}/></a><div className="profile-row"><div className="profile-avatar">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div><div><b>{authUser.email}</b><small>Private account</small></div><button className="signout-button" onClick={() => void signOut()} aria-label="Sign out" title="Sign out"><LogOut size={15}/></button></div></div>
       </aside>
       {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation"/>}
       <main className="main-area">
@@ -253,6 +256,12 @@ function App() {
               })}
               <div className="bias-card"><div className="bias-heading"><span className="bias-icon"><Compass size={15}/></span> MARKET BIAS <span className={`bias-label ${overview?.bias.toLowerCase() ?? ''}`}>{overview?.bias ?? '—'}</span></div><p>{overview?.bias_reason ?? 'Connecting to market data…'}</p>              <div className="bias-meta"><span>{overview?.data.quality === 'good' ? 'Based on fresh NIFTY 50 + BANK NIFTY bars' : 'Requires fresh NIFTY 50 + BANK NIFTY data'}</span></div></div>
             </section>
+            <section className="allocation-strip" aria-label="Daily paper allocation">
+              <div><span>DAILY PAPER ALLOCATION · {settings?.trading_day ?? '—'} IST</span><b>{money(settings?.daily_allocation_inr, 0)}</b></div>
+              <div><span>OPEN PAPER NOTIONAL USED</span><b>{money(settings?.daily_allocation_used_inr, 0)}</b></div>
+              <div><span>AVAILABLE FOR NEW PAPER TRADES</span><b>{money(settings?.daily_allocation_remaining_inr, 0)}</b></div>
+              <small>Open paper positions consume allocation; this is a sizing limit, not actual investment funds.</small>
+            </section>
             <div className="section-heading opportunity-heading"><div><div className="section-title-row"><h2>{tab === 'Watchlist' ? 'NSE liquid watchlist' : "Today's opportunities"}</h2><span className="count-pill">{displayItems.length} scanned</span><span className="freshness-label"><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Provider bars fresh' : 'Awaiting fresh data'}</span></div><p>Ranked by a transparent technical score; liquidity and news data are unavailable in this MVP.</p></div><button className="text-button" onClick={() => setTab('Watchlist')}>View watchlist <ArrowUpRight size={14}/></button></div>
             <section className="opportunity-layout">
               <div className="opportunity-list">
@@ -279,8 +288,8 @@ function App() {
               <div className="panel"><div className="panel-heading"><div><h3>Market headlines</h3><p>News coverage is not configured</p></div><button className="panel-menu" aria-label="News options"><MoreHorizontal size={18}/></button></div><div className="news-empty"><div className="news-empty-icon"><FileChartColumnIncreasing size={18}/></div><div><b>No licensed news source connected</b><span>Headlines and sentiment are intentionally left blank until a permitted feed is configured.</span></div></div><div className="news-source"><span>News sentiment</span><b>Unavailable</b></div></div>
               <div className="panel"><div className="panel-heading"><div><h3>Paper journal</h3><p>Your decisions, tracked without risk</p></div><button className="text-button" onClick={() => setTab('Paper journal')}>View all <ArrowUpRight size={14}/></button></div>{trades.length ? <div className="journal-list">{trades.slice(0, 3).map(trade => <div className="journal-row" key={trade.id}><div className={`mini-direction ${trade.direction.toLowerCase()}`}>{trade.direction === 'BUY' ? <ArrowUpRight size={14}/> : <ArrowDownRight size={14}/>}</div><div className="journal-name"><b>{trade.symbol.replace('.NS', '')}</b><span>{trade.direction} · {trade.quantity} shares</span></div><div className="journal-result"><b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{trade.pnl == null ? 'Open' : money(trade.pnl, 0)}</b><span>{trade.status === 'open' ? <button className="close-trade" onClick={() => void closeTrade(trade)}>Close</button> : trade.status}</span></div></div>)}</div> : <div className="journal-empty"><span>No paper trades yet.</span><span>Accept a live-validated setup to start your journal.</span></div>}<div className="journal-footer"><span>Closed trades</span><b>{performance?.closed_trades ?? 0}</b><span>Win rate</span><b>{performance?.win_rate == null ? '—' : `${(performance.win_rate * 100).toFixed(0)}%`}</b><span>Net P&L</span><b className={(performance?.net_pnl ?? 0) >= 0 ? 'positive' : 'negative'}>{money(performance?.net_pnl, 0)}</b></div></div>
             </section>
-            <footer className="disclaimer"><ShieldCheck size={14}/><span>Decision support only. Probabilities are historical frequencies, not guarantees. Data may be delayed; verify independently. No broker execution.</span><button>Read risk disclosure <ExternalLink size={12}/></button></footer>
-          </> : tab === 'Paper journal' ? <JournalPage trades={trades} performance={performance} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
+            <footer className="disclaimer"><ShieldCheck size={14}/><span>Decision support only. Probabilities are historical frequencies, not guarantees. Paper stops/targets are checked on completed provider bars while this app is active; no broker execution or guaranteed fills.</span><button>Read risk disclosure <ExternalLink size={12}/></button></footer>
+          </> : tab === 'Paper journal' ? <JournalPage trades={trades} performance={performance} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Model health' ? <EvaluationPage evaluation={evaluation}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
         </div>
       </main>
     </div>
@@ -308,12 +317,33 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
   return <div className="metric-card"><div className="metric-label">{label}<span>{icon}</span></div><b>{value}</b><small>Paper performance only</small></div>
 }
 
+function EvaluationPage({ evaluation }: { evaluation: PaperEvaluation | null }) {
+  const metric = (title: string, data: PaperEvaluation['directional']) => (
+    <div className="evaluation-metric" key={title}>
+      <b>{title}</b>
+      <span>{data.resolved_samples} resolved</span>
+      <span>{data.win_rate == null ? '—' : `${(data.win_rate * 100).toFixed(1)}%`} target/stop success</span>
+      <span>{data.expectancy_r == null ? '—' : `${data.expectancy_r.toFixed(2)}R`} expectancy</span>
+    </div>
+  )
+  const dates = evaluation?.date_span
+  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> PAPER EVALUATION</div><h1>Rule evaluation evidence</h1><p className="welcome-sub">Automatic full-watchlist observations from authenticated scans while this app is active.</p></div></div>
+    <section className="panel evaluation-panel"><div className="panel-heading"><div><h3>Resolved five-minute observations</h3><p>Strategy {evaluation?.strategy_version ?? '—'} · {dates?.start ? new Date(dates.start).toLocaleDateString('en-IN') : 'No observations'} — {dates?.end ? new Date(dates.end).toLocaleDateString('en-IN') : '—'}</p></div><span className="journal-mode"><ShieldCheck size={13}/> Evidence only</span></div>
+      <div className="evaluation-grid">{metric('BUY / SELL setups', evaluation?.directional ?? emptyEvaluationMetric)}{metric('WAIT · hypothetical long', evaluation?.wait_long ?? emptyEvaluationMetric)}{metric('WAIT · hypothetical short', evaluation?.wait_short ?? emptyEvaluationMetric)}</div>
+      <p className="evaluation-note">{evaluation?.note ?? 'Observations are created during authenticated full-watchlist scans; no unattended public write endpoint is used.'} {evaluation?.pending_observations ?? 0} unresolved observations.</p>
+      <p className="evaluation-note">This is not an ML model and does not learn or change rules. WAIT diagnostics are hypothetical and excluded from the private paper journal and P&amp;L. Scans run while the app is active; no unattended Vercel cron is configured.</p>
+    </section></>
+}
+
+const emptyEvaluationMetric: PaperEvaluation['directional'] = { resolved_samples: 0, wins: 0, win_rate: null, expectancy_r: null }
+
 function SettingsPage({ settings, onSave }: {
-  settings: { paper_capital_inr: number; paper_risk_percent: number } | null
-  onSave: (value: { paper_capital_inr: number; paper_risk_percent: number }) => Promise<void>
+  settings: RiskSettings | null
+  onSave: (value: Pick<RiskSettings, 'paper_capital_inr' | 'paper_risk_percent' | 'daily_allocation_inr'>) => Promise<void>
 }) {
   const [capital, setCapital] = useState(settings?.paper_capital_inr ?? 100_000)
   const [risk, setRisk] = useState(settings?.paper_risk_percent ?? 0.5)
+  const [allocation, setAllocation] = useState(settings?.daily_allocation_inr ?? settings?.paper_capital_inr ?? 100_000)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -321,18 +351,19 @@ function SettingsPage({ settings, onSave }: {
     if (!settings) return
     setCapital(settings.paper_capital_inr)
     setRisk(settings.paper_risk_percent)
+    setAllocation(settings.daily_allocation_inr)
   }, [settings])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
     setError('')
-    try { await onSave({ paper_capital_inr: capital, paper_risk_percent: risk }) }
+    try { await onSave({ paper_capital_inr: capital, paper_risk_percent: risk, daily_allocation_inr: allocation }) }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Settings could not be saved.') }
     finally { setBusy(false) }
   }
 
-  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> PERSONAL WORKSPACE</div><h1>Risk settings</h1><p className="welcome-sub">These paper-trading defaults are private to your signed-in account.</p></div></div><form className="panel settings-form" onSubmit={event => void submit(event)}><div className="panel-heading"><div><h3>Paper risk limits</h3><p>Used to size paper setups; not connected to a broker.</p></div><span className="journal-mode"><ShieldCheck size={13}/> Private to your account</span></div><label>REFERENCE CAPITAL (₹)<input type="number" min="1" max="100000000" step="1000" required value={capital} onChange={event => setCapital(Number(event.target.value))}/><small>Position sizes are calculated from this paper capital amount.</small></label><label>MAXIMUM RISK PER TRADE (%)<input type="number" min=".01" max="5" step=".05" required value={risk} onChange={event => setRisk(Number(event.target.value))}/><small>Maximum 5% per trade. A smaller risk is generally more conservative.</small></label><div className="settings-risk-preview"><ShieldCheck size={15}/><span>Maximum paper risk per trade</span><b>{money(capital * risk / 100, 0)}</b></div>{error && <div className="backtest-error" role="alert">{error}</div>}<button className="paper-accept settings-save" disabled={busy}>{busy ? 'Saving…' : 'Save personal settings'}</button></form><div className="coming-note settings-privacy"><ShieldCheck size={16}/><span>Your trades and risk settings are stored in Supabase and scoped by database row-level security to your account. Use a strong, unique password and enable email confirmation in Supabase Auth.</span></div></>
+  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> PERSONAL WORKSPACE</div><h1>Risk settings</h1><p className="welcome-sub">These paper-trading defaults are private to your signed-in account.</p></div></div><form className="panel settings-form" onSubmit={event => void submit(event)}><div className="panel-heading"><div><h3>Paper risk limits</h3><p>Used to size paper setups; not connected to a broker.</p></div><span className="journal-mode"><ShieldCheck size={13}/> Private to your account</span></div><label>REFERENCE PAPER CAPITAL (₹)<input type="number" min="1" max="100000000" step="1000" required value={capital} onChange={event => setCapital(Number(event.target.value))}/><small>Reference amount for calculating per-trade risk; this is not actual investment funds.</small></label><label>MAXIMUM RISK PER TRADE (%)<input type="number" min=".01" max="5" step=".05" required value={risk} onChange={event => setRisk(Number(event.target.value))}/><small>Maximum 5% per trade. A smaller risk is generally more conservative.</small></label><label>DAILY PAPER ALLOCATION (₹)<input type="number" min="1" max="100000000" step="1000" required value={allocation} onChange={event => setAllocation(Number(event.target.value))}/><small>Paper-only notional budget, initially equal to reference paper capital. Each India-local day uses this budget; all currently open paper positions continue to reserve notional.</small></label><div className="settings-risk-preview"><ShieldCheck size={15}/><span>Daily allocation · used · remaining</span><b>{money(allocation, 0)} · {money(settings?.daily_allocation_used_inr, 0)} · {money(Math.max(0, allocation - (settings?.daily_allocation_used_inr ?? 0)), 0)}</b></div>{error && <div className="backtest-error" role="alert">{error}</div>}<button className="paper-accept settings-save" disabled={busy}>{busy ? 'Saving…' : 'Save personal settings'}</button></form><div className="coming-note settings-privacy"><ShieldCheck size={16}/><span>Your trades, observations, and risk settings are stored in Supabase and scoped by database row-level security to your account. Use a strong, unique password and enable email confirmation in Supabase Auth.</span></div></>
 }
 
 function BacktestPage({ symbols, initialCapital, initialRisk }: { symbols: string[]; initialCapital: number; initialRisk: number }) {

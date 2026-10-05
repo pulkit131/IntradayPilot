@@ -3,6 +3,7 @@ import logging
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,6 +15,10 @@ from app.schemas import (
     PaperTrade, PaperTradeCreate, PaperTradeUpdate, UserSettings, UserSettingsUpdate,
 )
 from app.services.analysis import analyze, data_status, timeframe_trends
+from app.services.evaluation import (
+    STRATEGY_VERSION, evaluation_metrics, make_observation, resolve_row,
+)
+from app.services.risk import calculate_position_size
 from app.indicators.technical import add_indicators
 from app.services.supabase import rest_request
 
@@ -65,7 +70,7 @@ async def _user_settings(user: AuthenticatedUser) -> UserSettings:
     settings = get_settings()
     rows = await rest_request(
         "GET", "user_settings", user,
-        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent", "limit": "1"},
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr", "limit": "1"},
     )
     if not rows:
         await rest_request(
@@ -75,21 +80,38 @@ async def _user_settings(user: AuthenticatedUser) -> UserSettings:
                 "user_id": user.id,
                 "paper_capital_inr": settings.paper_capital_inr,
                 "paper_risk_percent": settings.paper_risk_percent,
+                "daily_allocation_inr": settings.paper_capital_inr,
             },
             prefer="resolution=ignore-duplicates,return=minimal",
         )
         rows = await rest_request(
             "GET", "user_settings", user,
-            query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent", "limit": "1"},
+            query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr", "limit": "1"},
         )
     if not rows:
         raise HTTPException(status_code=502, detail="Could not load personal risk settings.")
-    return UserSettings.model_validate(rows[0])
+    return UserSettings(
+        **rows[0],
+        trading_day=datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
+    )
+
+
+async def _settings_with_allocation(user: AuthenticatedUser) -> UserSettings:
+    settings = await _user_settings(user)
+    rows = await rest_request(
+        "GET", "paper_trades", user,
+        query={"status": "eq.open", "select": "entry,quantity", "limit": "10000"},
+    )
+    used = sum(float(row["entry"]) * int(row["quantity"]) for row in rows)
+    return settings.model_copy(update={
+        "daily_allocation_used_inr": round(used, 2),
+        "daily_allocation_remaining_inr": round(max(0, settings.daily_allocation_inr - used), 2),
+    })
 
 
 @app.get("/api/settings", response_model=UserSettings)
 async def trading_settings(user: AuthenticatedUser = Depends(require_user)) -> UserSettings:
-    return await _user_settings(user)
+    return await _settings_with_allocation(user)
 
 
 @app.put("/api/settings", response_model=UserSettings)
@@ -101,13 +123,13 @@ async def update_trading_settings(
     rows = await rest_request(
         "PATCH", "user_settings",
         user,
-        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent"},
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr"},
         payload={**payload.model_dump(), "updated_at": datetime.now(timezone.utc).isoformat()},
         prefer="return=representation",
     )
     if not rows:
         raise HTTPException(status_code=502, detail="Could not save personal risk settings.")
-    return UserSettings.model_validate(rows[0])
+    return await _settings_with_allocation(user)
 
 
 @app.get("/api/overview", response_model=Overview)
@@ -150,7 +172,15 @@ def market_overview() -> Overview:
 
 @app.get("/api/opportunities", response_model=OpportunitiesResponse)
 async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> OpportunitiesResponse:
-    settings = await _user_settings(user)
+    settings = await _settings_with_allocation(user)
+    open_trades = await rest_request(
+        "GET", "paper_trades", user,
+        query={
+            "status": "eq.open",
+            "select": "id,symbol,direction,entry,stop_loss,target,quantity,created_at",
+            "limit": "10000",
+        },
+    )
     rows: list[Opportunity] = []
     for symbol, company in UNIVERSE:
         try:
@@ -163,7 +193,15 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
                 frame,
                 capital=settings.paper_capital_inr,
                 risk_percent=settings.paper_risk_percent,
+                daily_allocation_remaining=settings.daily_allocation_remaining_inr,
             )
+            completed = frame.loc[
+                frame.index + pd.Timedelta(minutes=5) <= pd.Timestamp.now(tz="UTC")
+            ]
+            await _auto_close_paper_trades(user, symbol, completed, open_trades)
+            observation = make_observation(symbol, item, completed)
+            if observation:
+                await _record_and_resolve_observations(user, symbol, completed, observation)
             rows.append(item)
         except Exception as exc:
             logger.warning("Analysis unavailable for %s: %s", symbol, exc)
@@ -177,6 +215,106 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
             ))
     rows.sort(key=lambda item: (item.data.quality == "good", item.opportunity_score or 0), reverse=True)
     return OpportunitiesResponse(opportunities=rows, updated_at=datetime.now(timezone.utc))
+
+
+async def _auto_close_paper_trades(
+    user: AuthenticatedUser,
+    symbol: str,
+    frame: pd.DataFrame,
+    open_trades: list[dict[str, Any]],
+) -> None:
+    """Apply conservative stop/target exits from completed bars to paper trades only."""
+    if frame.empty:
+        return
+    for trade in open_trades:
+        if trade["symbol"] != symbol:
+            continue
+        created_at = pd.Timestamp(trade["created_at"])
+        if created_at.tzinfo is None:
+            created_at = created_at.tz_localize("UTC")
+        subsequent = frame.loc[frame.index > created_at]
+        for _, bar in subsequent.iterrows():
+            direction = trade["direction"]
+            stop = float(trade["stop_loss"])
+            target = float(trade["target"])
+            if direction == "BUY":
+                stop_hit = float(bar["Low"]) <= stop
+                target_hit = float(bar["High"]) >= target
+            else:
+                stop_hit = float(bar["High"]) >= stop
+                target_hit = float(bar["Low"]) <= target
+            if not stop_hit and not target_hit:
+                continue
+
+            # If a bar crosses both levels, resolve it as a stop. A gap through
+            # the stop uses the worse bar open rather than assuming a better fill.
+            if stop_hit:
+                status = "stop"
+                bar_open = float(bar["Open"])
+                exit_price = (
+                    min(stop, bar_open) if direction == "BUY"
+                    else max(stop, bar_open)
+                )
+            else:
+                status = "target"
+                exit_price = target
+            pnl = (
+                (exit_price - float(trade["entry"])) if direction == "BUY"
+                else (float(trade["entry"]) - exit_price)
+            ) * int(trade["quantity"])
+            await rest_request(
+                "PATCH", "paper_trades", user,
+                query={"id": f"eq.{trade['id']}", "status": "eq.open", "select": "*"},
+                payload={
+                    "status": status,
+                    "exit_price": exit_price,
+                    "pnl": pnl,
+                    "closed_at": datetime.now(timezone.utc).isoformat(),
+                },
+                prefer="return=minimal",
+            )
+            break
+
+
+async def _record_and_resolve_observations(
+    user: AuthenticatedUser, symbol: str, frame: pd.DataFrame, observation: dict[str, Any]
+) -> None:
+    pending = await rest_request(
+        "GET", "signal_observations", user,
+        query={
+            "symbol": f"eq.{symbol}", "strategy_version": f"eq.{STRATEGY_VERSION}",
+            "resolution_status": "eq.pending", "select": "*", "limit": "200",
+        },
+    )
+    for row in pending:
+        updates = resolve_row(row, frame)
+        if not updates or (
+            set(updates) == {"resolution_status"}
+            and updates["resolution_status"] == row.get("resolution_status")
+        ):
+            continue
+        await rest_request(
+            "PATCH", "signal_observations", user,
+            query={"id": f"eq.{row['id']}"},
+            payload=updates,
+            prefer="return=minimal",
+        )
+    await rest_request(
+        "POST", "signal_observations",
+        user,
+        query={"on_conflict": "user_id,symbol,bar_time,strategy_version"},
+        payload={"user_id": user.id, **observation},
+        prefer="resolution=ignore-duplicates,return=minimal",
+    )
+
+
+@app.get("/api/evaluation")
+async def paper_evaluation(user: AuthenticatedUser = Depends(require_user)) -> dict[str, Any]:
+    rows = await rest_request(
+        "GET", "signal_observations", user,
+        query={"select": "*", "order": "bar_time.asc", "limit": "10000"},
+    )
+    return evaluation_metrics(rows)
 
 
 @app.get("/api/universe")
@@ -344,6 +482,16 @@ async def create_trade(
         payload.direction == "SELL" and not payload.target < payload.entry < payload.stop_loss
     ):
         raise HTTPException(status_code=422, detail="Entry, stop, and target levels do not match the trade direction.")
+    settings = await _settings_with_allocation(user)
+    quantity, _ = calculate_position_size(
+        settings.paper_capital_inr, settings.paper_risk_percent,
+        payload.entry, payload.stop_loss, settings.daily_allocation_remaining_inr,
+    )
+    if payload.quantity > quantity:
+        raise HTTPException(
+            status_code=422,
+            detail="Paper trade exceeds the remaining daily allocation or configured per-trade risk limit.",
+        )
     rows = await rest_request(
         "POST", "paper_trades", user,
         payload={**payload.model_dump(), "symbol": payload.symbol.upper()},

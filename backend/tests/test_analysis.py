@@ -8,6 +8,7 @@ from pandas.testing import assert_frame_equal
 from app.indicators.technical import add_indicators
 from app.services.analysis import analyze, market_is_open
 from app.services.risk import calculate_position_size
+from app.services.evaluation import evaluation_metrics, make_observation, resolve_row
 
 
 def sample_bars(count: int = 260) -> pd.DataFrame:
@@ -53,6 +54,17 @@ def test_position_size_respects_configured_risk_budget():
     assert quantity * abs(500 - 495) <= max_risk
 
 
+def test_position_size_obeys_both_risk_and_remaining_daily_allocation():
+    quantity, max_risk = calculate_position_size(
+        100_000, 0.5, 100, 95, daily_allocation_remaining=300,
+    )
+    assert quantity == 3
+    assert max_risk == 15
+    assert quantity * 100 <= 300
+    assert quantity * 5 <= max_risk
+    assert calculate_position_size(100_000, 0.5, 100, 95, 0)[0] == 0
+
+
 def test_position_size_rejects_zero_stop_distance():
     try:
         calculate_position_size(100_000, 0.5, 500, 500)
@@ -60,6 +72,183 @@ def test_position_size_rejects_zero_stop_distance():
         assert "different" in str(error)
     else:
         raise AssertionError("Expected equal entry and stop to be rejected.")
+
+
+def _evaluation_frame(*, collision: bool = False) -> pd.DataFrame:
+    index = pd.date_range("2026-10-05T04:00:00Z", periods=13, freq="5min")
+    frame = pd.DataFrame({
+        "Open": [100.0] * len(index),
+        "High": [100.5] * len(index),
+        "Low": [99.5] * len(index),
+        "Close": [100.0] * len(index),
+        "Volume": [1000.0] * len(index),
+    }, index=index)
+    if collision:
+        frame.iloc[1, frame.columns.get_loc("High")] = 108
+        frame.iloc[1, frame.columns.get_loc("Low")] = 94
+    else:
+        frame.iloc[1, frame.columns.get_loc("High")] = 108
+    return frame
+
+
+def _observation_row(direction: str = "BUY") -> dict:
+    return {
+        "direction": direction, "bar_time": "2026-10-05T04:00:00+00:00",
+        "entry_price": 100, "stop_loss": 95 if direction == "BUY" else 105,
+        "target_price": 107.5 if direction == "BUY" else 92.5,
+        "wait_long_stop": 99, "wait_long_target": 101.5,
+        "wait_short_stop": 101, "wait_short_target": 98.5,
+        "outcome": None, "outcome_r": None,
+        "wait_long_outcome": None, "wait_long_r": None,
+        "wait_short_outcome": None, "wait_short_r": None,
+    }
+
+
+def test_evaluation_resolves_target_and_conservative_ambiguous_stop():
+    frame = _evaluation_frame()
+    row = _observation_row()
+    assert resolve_row(row, frame) == {
+        "outcome": "win", "outcome_r": 1.5, "resolution_status": "resolved",
+    }
+    ambiguous = resolve_row(row, _evaluation_frame(collision=True))
+    assert ambiguous["outcome"] == "loss"
+    assert ambiguous["outcome_r"] == -1
+
+
+def test_wait_observations_keep_independent_hypothetical_diagnostics():
+    row = _observation_row("WAIT")
+    result = resolve_row(row, _evaluation_frame(collision=True))
+    assert result["wait_long_outcome"] == "loss"
+    assert result["wait_short_outcome"] == "loss"
+    assert result["resolution_status"] == "resolved"
+    assert "outcome" not in result
+
+
+def test_missing_provider_bars_leave_observation_unknown():
+    frame = _evaluation_frame()
+    frame.iloc[1, frame.columns.get_loc("High")] = 100.5
+    frame = frame.drop(index=pd.Timestamp("2026-10-05T04:10:00Z"))
+    result = resolve_row(_observation_row(), frame)
+    assert result["outcome"] == "unknown"
+    assert result["outcome_r"] is None
+    assert result["resolution_status"] == "unknown"
+
+
+def test_observation_payload_is_compact_and_evaluation_metrics_are_separate():
+    from types import SimpleNamespace
+
+    frame = _evaluation_frame().iloc[:1]
+    opportunity = SimpleNamespace(
+        signal=SimpleNamespace(direction="WAIT", stop_loss=None, targets=[]),
+        indicators={"ema20": 99, "ema50": 98, "rsi": 60, "atr": 1,
+                    "vwap": 99.5, "rvol": 1.2, "macd": 100},
+    )
+    payload = make_observation("RELIANCE.NS", opportunity, frame)
+    assert payload["strategy_version"] == "ema-vwap-rsi-v1"
+    assert payload["direction"] == "WAIT"
+    assert "bars" not in payload
+    assert set(payload["indicator_context"]) == {"ema20", "ema50", "rsi", "atr", "vwap", "rvol"}
+    rows = [
+        {"strategy_version": "ema-vwap-rsi-v1", "bar_time": "2026-10-05T04:00:00Z",
+         "direction": "BUY", "outcome": "win", "outcome_r": 1.5},
+        {"strategy_version": "ema-vwap-rsi-v1", "bar_time": "2026-10-05T04:05:00Z",
+         "direction": "WAIT", "wait_long_outcome": "loss", "wait_long_r": -1,
+         "wait_short_outcome": "timeout", "wait_short_r": 0.2},
+    ]
+    metrics = evaluation_metrics(rows)
+    assert metrics["directional"]["resolved_samples"] == 1
+    assert metrics["directional"]["win_rate"] == 1
+    assert metrics["directional"]["expectancy_r"] == 1.5
+    assert metrics["wait_long"]["resolved_samples"] == 1
+    assert metrics["wait_short"]["expectancy_r"] == 0.2
+    assert metrics["strategy_version"] == "ema-vwap-rsi-v1"
+
+
+def test_additive_migration_scopes_observations_and_enforces_trade_budgets():
+    from pathlib import Path
+
+    migration = Path("migrations/002_allocation_and_evaluation.sql").read_text()
+    assert "unique (user_id, symbol, bar_time, strategy_version)" in migration
+    assert "force row level security" in migration.lower()
+    assert "grant select, insert, update on public.signal_observations to authenticated" in migration
+    assert "auth.uid()" in migration
+    assert "enforce_paper_trade_budgets" in migration
+    assert "for update" in migration.lower()
+
+
+def test_observation_persistence_uses_authenticated_upsert_and_resolves_pending(monkeypatch):
+    from app.auth import AuthenticatedUser
+    from app import main
+
+    calls = []
+    pending = {**_observation_row(), "id": 7, "symbol": "RELIANCE.NS",
+               "strategy_version": "ema-vwap-rsi-v1", "resolution_status": "pending"}
+
+    async def fake_rest(method, resource, user, *, query=None, payload=None, prefer=None):
+        calls.append((method, resource, user.id, query, payload, prefer))
+        if method == "GET":
+            return [pending]
+        if method == "PATCH":
+            assert query == {"id": "eq.7"}
+            assert payload["outcome"] == "win"
+            return None
+        if method == "POST":
+            assert payload["user_id"] == user.id
+            return None
+        raise AssertionError(f"Unexpected method {method}")
+
+    monkeypatch.setattr(main, "rest_request", fake_rest)
+    user = AuthenticatedUser(id="11111111-1111-4111-8111-111111111111", access_token="user-token")
+    observation = {
+        "symbol": "RELIANCE.NS", "bar_time": "2026-10-05T04:00:00+00:00",
+        "strategy_version": "ema-vwap-rsi-v1", "direction": "WAIT",
+        "entry_price": 100, "stop_loss": None, "target_price": None,
+        "wait_long_stop": 99, "wait_long_target": 101.5,
+        "wait_short_stop": 101, "wait_short_target": 98.5,
+        "indicator_context": {},
+    }
+    asyncio.run(main._record_and_resolve_observations(
+        user, "RELIANCE.NS", _evaluation_frame(), observation,
+    ))
+    assert calls[0][0:3] == ("GET", "signal_observations", user.id)
+    assert calls[-1][0:3] == ("POST", "signal_observations", user.id)
+    assert calls[-1][3]["on_conflict"] == "user_id,symbol,bar_time,strategy_version"
+    assert calls[-1][5] == "resolution=ignore-duplicates,return=minimal"
+
+
+def test_open_paper_trade_closes_at_stop_on_ambiguous_bar(monkeypatch):
+    from app.auth import AuthenticatedUser
+    from app import main
+
+    updates = []
+
+    async def fake_rest(method, resource, user, *, query=None, payload=None, prefer=None):
+        updates.append((method, resource, query, payload, prefer))
+        return None
+
+    monkeypatch.setattr(main, "rest_request", fake_rest)
+    user = AuthenticatedUser(id="11111111-1111-4111-8111-111111111111", access_token="user-token")
+    trade = {
+        "id": 10,
+        "symbol": "RELIANCE.NS",
+        "direction": "BUY",
+        "entry": 100,
+        "stop_loss": 95,
+        "target": 107.5,
+        "quantity": 2,
+        "created_at": "2026-10-05T04:00:00+00:00",
+    }
+    asyncio.run(main._auto_close_paper_trades(
+        user, "RELIANCE.NS", _evaluation_frame(collision=True), [trade],
+    ))
+
+    assert len(updates) == 1
+    assert updates[0][0:3] == (
+        "PATCH", "paper_trades", {"id": "eq.10", "status": "eq.open", "select": "*"},
+    )
+    assert updates[0][3]["status"] == "stop"
+    assert updates[0][3]["exit_price"] == 95
+    assert updates[0][3]["pnl"] == -10
 
 
 def test_supabase_auth_validates_bearer_with_auth_service(monkeypatch):
@@ -108,11 +297,11 @@ def test_personal_journal_endpoint_rejects_missing_bearer(monkeypatch):
     async def request_private_endpoint():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.get("/api/trades")
+            return await client.get("/api/trades"), await client.get("/api/evaluation")
 
     try:
-        response = asyncio.run(request_private_endpoint())
-        assert response.status_code == 401
+        responses = asyncio.run(request_private_endpoint())
+        assert all(response.status_code == 401 for response in responses)
     finally:
         get_settings.cache_clear()
 
@@ -213,6 +402,13 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
     from app.main import app
 
     rows: list[dict] = []
+    evaluation_rows = [{
+        "strategy_version": "ema-vwap-rsi-v1", "bar_time": "2026-10-05T04:00:00Z",
+        "direction": "WAIT", "resolution_status": "resolved",
+        "outcome": None, "outcome_r": None,
+        "wait_long_outcome": "loss", "wait_long_r": -1,
+        "wait_short_outcome": "win", "wait_short_r": 1.5,
+    }]
     personal_settings: dict[str, dict] = {}
     current_user = {"id": "11111111-1111-4111-8111-111111111111"}
 
@@ -225,6 +421,7 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
                     "user_id": user.id,
                     "paper_capital_inr": payload["paper_capital_inr"],
                     "paper_risk_percent": payload["paper_risk_percent"],
+                    "daily_allocation_inr": payload["daily_allocation_inr"],
                 })
                 return None
             if method == "PATCH":
@@ -233,6 +430,9 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
         if resource == "paper_trades":
             user_rows = [row for row in rows if row["user_id"] == user.id]
             if method == "GET":
+                if query.get("status") == "eq.open":
+                    return [{"entry": row["entry"], "quantity": row["quantity"]}
+                            for row in user_rows if row["status"] == "open"]
                 if query.get("id"):
                     return [row for row in user_rows if str(row["id"]) == query["id"][3:]][:1]
                 if query.get("select") == "status,pnl":
@@ -253,6 +453,8 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
                     return []
                 row.update(payload)
                 return [row]
+        if resource == "signal_observations" and method == "GET":
+            return evaluation_rows
         raise AssertionError(f"Unexpected Supabase request: {method} {resource}")
 
     from app import main
@@ -272,9 +474,26 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             assert settings_response.json()["paper_capital_inr"] == 100_000
             saved = await client.put("/api/settings", json={
                 "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
+                "daily_allocation_inr": 1_000,
             })
             assert saved.status_code == 200
             assert saved.json()["paper_risk_percent"] == 0.25
+            assert saved.json()["daily_allocation_remaining_inr"] == 1_000
+            risk_budget = await client.put("/api/settings", json={
+                "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
+                "daily_allocation_inr": 100_000,
+            })
+            assert risk_budget.status_code == 200
+            risk_violation = await client.post("/api/trades", json={
+                "symbol": "RELIANCE.NS", "direction": "BUY", "entry": 100,
+                "stop_loss": 99, "target": 102, "quantity": 501,
+                "signal_reason": "Over risk",
+            })
+            assert risk_violation.status_code == 422
+            await client.put("/api/settings", json={
+                "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
+                "daily_allocation_inr": 1_000,
+            })
             invalid_settings = await client.put("/api/settings", json={
                 "paper_capital_inr": 200_000, "paper_risk_percent": 6,
             })
@@ -287,6 +506,13 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             })
             assert response.status_code == 201
             trade_id = response.json()["id"]
+            assert (await client.get("/api/settings")).json()["daily_allocation_remaining_inr"] == 0
+            allocation_violation = await client.post("/api/trades", json={
+                "symbol": "RELIANCE.NS", "direction": "BUY", "entry": 100,
+                "stop_loss": 95, "target": 107.5, "quantity": 1,
+                "signal_reason": "Over allocation",
+            })
+            assert allocation_violation.status_code == 422
             invalid_close = await client.patch(f"/api/trades/{trade_id}", json={
                 "status": "target", "exit_price": 102,
             })
@@ -298,6 +524,10 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             assert closed.json()["status"] == "target"
             assert closed.json()["pnl"] == 75
             assert (await client.get("/api/performance")).json()["closed_trades"] == 1
+            evaluation = (await client.get("/api/evaluation")).json()
+            assert evaluation["strategy_version"] == "ema-vwap-rsi-v1"
+            assert evaluation["wait_long"]["resolved_samples"] == 1
+            assert evaluation["wait_short"]["expectancy_r"] == 1.5
 
             current_user["id"] = "22222222-2222-4222-8222-222222222222"
             assert (await client.get("/api/trades")).json() == []

@@ -110,6 +110,7 @@ def analyze(
     *,
     capital: float | None = None,
     risk_percent: float | None = None,
+    daily_allocation_remaining: float | None = None,
 ) -> Opportunity:
     if frame.empty:
         raise ValueError(f"No market data returned for {symbol}")
@@ -195,13 +196,14 @@ def analyze(
         configured_capital = capital if capital is not None else settings.paper_capital_inr
         configured_risk = risk_percent if risk_percent is not None else settings.paper_risk_percent
         quantity, max_risk = calculate_position_size(
-            configured_capital, configured_risk, price, stop
+            configured_capital, configured_risk, price, stop,
+            daily_allocation_remaining=daily_allocation_remaining,
         )
         strength = round(min(95, max(5, probability * 100))) if probability is not None else None
         if quantity < 1:
             enabled = False
             direction = "WAIT"
-            reason = "Position size is below one share at configured risk; signal disabled."
+            reason = "Position size is below one share within remaining paper risk and daily allocation; signal disabled."
     return Opportunity(
         symbol=symbol, company=company, price=price, change_percent=round(change, 2),
         opportunity_score=opportunity_score,
