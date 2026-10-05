@@ -10,9 +10,10 @@ import type { BacktestResult } from './api'
 import AuthPage from './AuthPage'
 import { supabase } from './auth'
 import MarketChart from './MarketChart'
-import type { Opportunity, Overview, PaperEvaluation, PaperTrade, Performance, RiskSettings } from './types'
+import type { Opportunity, Overview, PaperEvaluation, PaperEvaluationMetric, PaperTrade, Performance, RiskSettings } from './types'
 import type { User } from '@supabase/supabase-js'
 import './evaluation.css'
+import './model-health.css'
 
 type Tab = 'Overview' | 'Watchlist' | 'Paper journal' | 'Backtest' | 'Model health' | 'Settings'
 
@@ -318,24 +319,57 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
 }
 
 function EvaluationPage({ evaluation }: { evaluation: PaperEvaluation | null }) {
-  const metric = (title: string, data: PaperEvaluation['directional']) => (
-    <div className="evaluation-metric" key={title}>
-      <b>{title}</b>
-      <span>{data.resolved_samples} resolved</span>
-      <span>{data.win_rate == null ? '—' : `${(data.win_rate * 100).toFixed(1)}%`} target/stop success</span>
-      <span>{data.expectancy_r == null ? '—' : `${data.expectancy_r.toFixed(2)}R`} expectancy</span>
-    </div>
-  )
   const dates = evaluation?.date_span
-  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> PAPER EVALUATION</div><h1>Rule evaluation evidence</h1><p className="welcome-sub">Automatic full-watchlist observations from authenticated scans while this app is active.</p></div></div>
-    <section className="panel evaluation-panel"><div className="panel-heading"><div><h3>Resolved five-minute observations</h3><p>Strategy {evaluation?.strategy_version ?? '—'} · {dates?.start ? new Date(dates.start).toLocaleDateString('en-IN') : 'No observations'} — {dates?.end ? new Date(dates.end).toLocaleDateString('en-IN') : '—'}</p></div><span className="journal-mode"><ShieldCheck size={13}/> Evidence only</span></div>
-      <div className="evaluation-grid">{metric('BUY / SELL setups', evaluation?.directional ?? emptyEvaluationMetric)}{metric('WAIT · hypothetical long', evaluation?.wait_long ?? emptyEvaluationMetric)}{metric('WAIT · hypothetical short', evaluation?.wait_short ?? emptyEvaluationMetric)}</div>
-      <p className="evaluation-note">{evaluation?.note ?? 'Observations are created during authenticated full-watchlist scans; no unattended public write endpoint is used.'} {evaluation?.pending_observations ?? 0} unresolved observations.</p>
-      <p className="evaluation-note">This is not an ML model and does not learn or change rules. WAIT diagnostics are hypothetical and excluded from the private paper journal and P&amp;L. Scans run while the app is active; no unattended Vercel cron is configured.</p>
-    </section></>
+  const metric = (title: string, description: string, data: PaperEvaluationMetric) => (
+    <section className="evaluation-card" key={title}>
+      <div className="evaluation-card-heading"><h3>{title}</h3><span>{data.observations} observed</span></div>
+      <p>{description}</p>
+      <div className="evaluation-primary"><b>{data.win_rate == null ? '—' : `${(data.win_rate * 100).toFixed(1)}%`}</b><span>target reached first<br/>of resolved outcomes</span></div>
+      <dl>
+        <div><dt>Target first</dt><dd>{data.wins}</dd></div>
+        <div><dt>Stop first</dt><dd>{data.losses}</dd></div>
+        <div><dt>Timed out</dt><dd>{data.timeouts}</dd></div>
+        <div><dt>Awaiting data</dt><dd>{data.unknown}</dd></div>
+        <div><dt>Target rate, excluding timeouts</dt><dd>{data.decisive_win_rate == null ? '—' : `${(data.decisive_win_rate * 100).toFixed(1)}%`}</dd></div>
+        <div><dt>Average result</dt><dd>{data.expectancy_r == null ? '—' : `${data.expectancy_r.toFixed(2)}R`}</dd></div>
+      </dl>
+      <small>{data.resolved_samples} of {data.observations} observations resolved with usable bars.</small>
+    </section>
+  )
+
+  return <div className="evaluation-page">
+    <div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> RULE EVALUATION</div><h1>Model health</h1><p className="welcome-sub">See what happened after the fixed rules recorded a setup—not a prediction of what happens next.</p></div></div>
+    <section className="evaluation-intro">
+      <div><b>This is evidence, not machine learning</b><p>The app does not train itself or change its rules. It records observations during authenticated scans and evaluates them against later five-minute provider bars. These account-specific observations are separate from the historical examples used by the live signal's 30-example eligibility check.</p></div>
+      <div className="evaluation-meta"><span>Strategy <b>{evaluation?.strategy_version ?? '—'}</b></span><span>Observation window <b>up to 12 bars · same session</b></span><span>Period <b>{dates?.start ? new Date(dates.start).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'No observations'} – {dates?.end ? new Date(dates.end).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—'}</b></span></div>
+    </section>
+    <section className="evaluation-counts" aria-label="Observation counts">
+      <div><span>ALL OBSERVATIONS</span><b>{evaluation?.total_observations ?? 0}</b></div>
+      <div><span>BUY / SELL CALLS</span><b>{evaluation?.buy_sell_observations ?? 0}</b></div>
+      <div><span>WAIT CHECKS</span><b>{evaluation?.wait_observations ?? 0}</b></div>
+      <div><span>STILL PENDING</span><b>{evaluation?.pending_observations ?? 0}</b></div>
+      <div><span>UNKNOWN / DATA GAP</span><b>{evaluation?.unknown_observations ?? 0}</b></div>
+    </section>
+    <div className="evaluation-section-title"><h2>Outcome comparison</h2><p>BUY/SELL evaluates recorded calls. WAIT is hypothetical and never counts as a paper trade.</p></div>
+    <div className="evaluation-grid">
+      {metric('BUY / SELL calls', 'Did a recorded directional call reach its target before its stop?', evaluation?.directional ?? emptyEvaluationMetric)}
+      {metric('WAIT · hypothetical BUY', 'If a BUY had been taken when the rules said WAIT, what followed?', evaluation?.wait_long ?? emptyEvaluationMetric)}
+      {metric('WAIT · hypothetical SELL', 'If a SELL had been taken when the rules said WAIT, what followed?', evaluation?.wait_short ?? emptyEvaluationMetric)}
+    </div>
+    <section className="evaluation-explainer">
+      <h2>How to read these numbers</h2>
+      <div><p><b>Target-first rate</b> is target hits divided by all resolved outcomes, including timeouts. The separate rate excluding timeouts compares only cases where target or stop was reached.</p>
+      <p><b>R (risk unit)</b> is the distance between the recorded entry and stop. For example, +1.5R means the hypothetical result was 1.5 times that initial risk; negative R means a loss.</p>
+      <p><b>Timed out</b> means neither level was reached in the evaluation window; its result is measured at the window's last close. <b>Unknown</b> means provider data was incomplete, so it is not included in rates or expectancy.</p></div>
+      <p className="evaluation-caution">Small samples can be misleading. These are per-account observations collected only while the signed-in app is active; they are not independent validation, live fills, or a guarantee of future performance. WAIT scenarios stay separate from journal P&amp;L and do not increase the historical sample count used to enable live paper setups.</p>
+    </section>
+  </div>
 }
 
-const emptyEvaluationMetric: PaperEvaluation['directional'] = { resolved_samples: 0, wins: 0, win_rate: null, expectancy_r: null }
+const emptyEvaluationMetric: PaperEvaluationMetric = {
+  observations: 0, resolved_samples: 0, wins: 0, losses: 0, timeouts: 0, unknown: 0,
+  win_rate: null, decisive_win_rate: null, expectancy_r: null,
+}
 
 function SettingsPage({ settings, onSave }: {
   settings: RiskSettings | null
@@ -399,7 +433,7 @@ function BacktestPage({ symbols, initialCapital, initialRisk }: { symbols: strin
     }
   }
 
-  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> HISTORICAL SIMULATION</div><h1>Strategy backtest</h1><p className="welcome-sub">Fixed EMA/VWAP rules · 15-minute bars · paper simulation only.</p></div></div><div className="backtest-layout"><form className="panel backtest-form" onSubmit={event => void submit(event)}><div className="panel-heading"><div><h3>Test parameters</h3><p>Historical provider data is limited to approximately 60 days.</p></div></div><label>STOCK<select value={symbol} onChange={event => setSymbol(event.target.value)}>{(symbols.length ? symbols : ['RELIANCE.NS']).map(item => <option key={item} value={item}>{item.replace('.NS', '')}</option>)}</select></label><div className="form-two"><label>START DATE<input required type="date" value={start} max={end} onChange={event => setStart(event.target.value)}/></label><label>END DATE<input required type="date" value={end} min={start} max={indiaDate(new Date())} onChange={event => setEnd(event.target.value)}/></label></div><div className="form-two"><label>INITIAL CAPITAL (₹)<input type="number" min="1000" step="1000" value={capital} onChange={event => setCapital(Number(event.target.value))}/></label><label>RISK PER TRADE (%)<input type="number" min=".1" max="5" step=".1" value={risk} onChange={event => setRisk(Number(event.target.value))}/></label></div><div className="form-two"><label>BROKERAGE ESTIMATE (%)<input type="number" min="0" max="1" step=".01" value={brokerage} onChange={event => setBrokerage(Number(event.target.value))}/></label><label>SLIPPAGE ESTIMATE (%)<input type="number" min="0" max="1" step=".01" value={slippage} onChange={event => setSlippage(Number(event.target.value))}/></label></div><button className="paper-accept backtest-submit" disabled={loading}>{loading ? <><RefreshCw size={14} className="spin"/> Running simulation…</> : <><Activity size={14}/> Run backtest</>}</button>{error && <div className="backtest-error">{error}</div>}<div className="backtest-warning"><ShieldCheck size={15}/><span>Fixed, unoptimized rules. Results use historical provider bars and exclude taxes. No future information is used to form entry features.</span></div></form><div className="panel backtest-results">{result ? <><div className="panel-heading"><div><h3>{result.symbol.replace('.NS', '')} · {result.timeframe} results</h3><p>{new Date(result.date_range.start).toLocaleDateString('en-IN')} — {new Date(result.date_range.end).toLocaleDateString('en-IN')} · data source may be delayed</p></div><span className="journal-mode"><ShieldCheck size={13}/> Simulation</span></div><div className="performance-cards backtest-metrics"><Metric label="TOTAL TRADES" value={String(result.trades)} icon={<BookOpen size={15}/>} /><Metric label="WIN RATE" value={result.win_rate == null ? '—' : `${(result.win_rate * 100).toFixed(1)}%`} icon={<TrendingUp size={15}/>} /><Metric label="TOTAL RETURN" value={percent(result.total_return * 100)} icon={<Activity size={15}/>} /><Metric label="MAX DRAWDOWN" value={`${(result.max_drawdown * 100).toFixed(1)}%`} icon={<TrendingDown size={15}/>} /></div><EquityCurve values={result.equity_curve}/><div className="backtest-stat-grid"><span>Profit factor <b>{result.profit_factor?.toFixed(2) ?? '—'}</b></span><span>Expectancy <b>{money(result.expectancy, 0)}</b></span><span>Average win <b>{money(result.average_profit, 0)}</b></span><span>Average loss <b>{money(result.average_loss, 0)}</b></span><span>Per-trade Sharpe <b>{result.sharpe?.toFixed(2) ?? '—'}</b></span><span>Final equity <b>{money(result.final_equity, 0)}</b></span></div><p className="validation-note">{result.validation_note}</p></> : <div className="journal-blank"><FileChartColumnIncreasing size={25}/><b>Backtest results appear here</b><span>Choose a liquid symbol and date range, then run the fixed-rule simulation.</span></div>}</div></div><div className="disclaimer"><ShieldCheck size={14}/><span>Backtest ≠ live performance. Past results are not predictive. Provider history, costs, and bar-based fills are approximations.</span></div></>
+  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> HISTORICAL SIMULATION</div><h1>Strategy backtest</h1><p className="welcome-sub">Test the fixed rules against past data before interpreting current paper observations.</p></div></div><section className="backtest-guide"><b>What this test does</b><span>For one stock and date range, it finds fixed EMA/VWAP setups on 15-minute bars, enters at the next bar open, places an ATR-based stop and a 1.5R target, and exits at a touched level or the session's remaining test window. It estimates brokerage and slippage; it does not place orders.</span></section><div className="backtest-layout"><form className="panel backtest-form" onSubmit={event => void submit(event)}><div className="panel-heading"><div><h3>Test parameters</h3><p>Historical provider data is limited to approximately 60 days.</p></div></div><label>STOCK<select value={symbol} onChange={event => setSymbol(event.target.value)}>{(symbols.length ? symbols : ['RELIANCE.NS']).map(item => <option key={item} value={item}>{item.replace('.NS', '')}</option>)}</select></label><div className="form-two"><label>START DATE<input required type="date" value={start} max={end} onChange={event => setStart(event.target.value)}/></label><label>END DATE<input required type="date" value={end} min={start} max={indiaDate(new Date())} onChange={event => setEnd(event.target.value)}/></label></div><div className="form-two"><label>INITIAL CAPITAL (₹)<input type="number" min="1000" step="1000" value={capital} onChange={event => setCapital(Number(event.target.value))}/></label><label>RISK PER TRADE (%)<input type="number" min=".1" max="5" step=".1" value={risk} onChange={event => setRisk(Number(event.target.value))}/></label></div><div className="form-two"><label>BROKERAGE ESTIMATE (%)<input type="number" min="0" max="1" step=".01" value={brokerage} onChange={event => setBrokerage(Number(event.target.value))}/></label><label>SLIPPAGE ESTIMATE (%)<input type="number" min="0" max="1" step=".01" value={slippage} onChange={event => setSlippage(Number(event.target.value))}/></label></div><button className="paper-accept backtest-submit" disabled={loading}>{loading ? <><RefreshCw size={14} className="spin"/> Running simulation…</> : <><Activity size={14}/> Run backtest</>}</button>{error && <div className="backtest-error">{error}</div>}<div className="backtest-warning"><ShieldCheck size={15}/><span>Fixed, unoptimized rules. Results use historical provider bars and exclude taxes. No future information is used to form entry features.</span></div></form><div className="panel backtest-results">{result ? <><div className="panel-heading"><div><h3>{result.symbol.replace('.NS', '')} · {result.timeframe} results</h3><p>{new Date(result.date_range.start).toLocaleDateString('en-IN')} — {new Date(result.date_range.end).toLocaleDateString('en-IN')} · data source may be delayed</p></div><span className="journal-mode"><ShieldCheck size={13}/> Simulation</span></div><div className="performance-cards backtest-metrics"><Metric label="TOTAL TRADES" value={String(result.trades)} icon={<BookOpen size={15}/>} /><Metric label="WIN RATE" value={result.win_rate == null ? '—' : `${(result.win_rate * 100).toFixed(1)}%`} icon={<TrendingUp size={15}/>} /><Metric label="TOTAL RETURN" value={percent(result.total_return * 100)} icon={<Activity size={15}/>} /><Metric label="MAX DRAWDOWN" value={`${(result.max_drawdown * 100).toFixed(1)}%`} icon={<TrendingDown size={15}/>} /></div><EquityCurve values={result.equity_curve}/><div className="backtest-stat-grid"><span>Profit factor <b>{result.profit_factor?.toFixed(2) ?? '—'}</b></span><span>Expectancy <b>{money(result.expectancy, 0)}</b></span><span>Average win <b>{money(result.average_profit, 0)}</b></span><span>Average loss <b>{money(result.average_loss, 0)}</b></span><span>Per-trade Sharpe <b>{result.sharpe?.toFixed(2) ?? '—'}</b></span><span>Final equity <b>{money(result.final_equity, 0)}</b></span></div><p className="validation-note">{result.validation_note}</p></> : <div className="journal-blank"><FileChartColumnIncreasing size={25}/><b>Backtest results appear here</b><span>Choose a liquid symbol and date range, then run the fixed-rule simulation.</span></div>}</div></div><div className="disclaimer"><ShieldCheck size={14}/><span>Backtest ≠ live performance. Past results are not predictive. Provider history, costs, and bar-based fills are approximations.</span></div></>
 }
 
 function EquityCurve({ values }: { values: BacktestResult['equity_curve'] }) {

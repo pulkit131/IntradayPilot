@@ -40,3 +40,12 @@ This is a record of meaningful product and engineering choices made while buildi
 | --- | --- |
 | Add separate `flow.md`, `knowledge.md`, and this `decisions.md`. | The user asked for distinct execution flow, capability guidance, and an ongoing rationale log; keeping each focused makes the project easier to understand and maintain. |
 | Document existing limitations alongside features. | The Yahoo Finance data source, active-app scan requirement, approximate paper fills, and lack of model learning materially affect how results should be interpreted. |
+
+## 2026-10-05 — Explaining backtest and evaluation metrics
+
+| Decision | Reason |
+| --- | --- |
+| Add observation totals and break resolved outcomes into target-first, stop-first, timeout, and unknown counts. | A single rate hides its denominator and whether observations expired; the breakdown makes data quality and interpretation visible. |
+| Show both target-first share across all resolved outcomes and target rate excluding timeouts. | These answer different questions. Naming both avoids presenting timeouts as stop hits or silently dropping them. |
+| Explain R, pending/unknown outcomes, strategy version, and the same-session horizon in Model health. | Users need plain-language definitions and collection context before interpreting small per-account samples. |
+| Describe backtests as historical what-if simulations and explain fixed entry/stop/target mechanics and metric meanings in the UI. | It clarifies the role of a backtest without implying it predicts live performance or trains the current rules. |

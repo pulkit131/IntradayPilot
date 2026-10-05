@@ -154,13 +154,24 @@ def test_observation_payload_is_compact_and_evaluation_metrics_are_separate():
         {"strategy_version": "ema-vwap-rsi-v1", "bar_time": "2026-10-05T04:05:00Z",
          "direction": "WAIT", "wait_long_outcome": "loss", "wait_long_r": -1,
          "wait_short_outcome": "timeout", "wait_short_r": 0.2},
+        {"strategy_version": "ema-vwap-rsi-v1", "bar_time": "2026-10-05T04:10:00Z",
+         "direction": "SELL", "outcome": "unknown", "outcome_r": None,
+         "resolution_status": "unknown"},
     ]
     metrics = evaluation_metrics(rows)
     assert metrics["directional"]["resolved_samples"] == 1
+    assert metrics["directional"]["observations"] == 2
+    assert metrics["directional"]["unknown"] == 1
     assert metrics["directional"]["win_rate"] == 1
+    assert metrics["directional"]["decisive_win_rate"] == 1
     assert metrics["directional"]["expectancy_r"] == 1.5
     assert metrics["wait_long"]["resolved_samples"] == 1
     assert metrics["wait_short"]["expectancy_r"] == 0.2
+    assert metrics["wait_short"]["timeouts"] == 1
+    assert metrics["wait_short"]["decisive_win_rate"] is None
+    assert metrics["total_observations"] == 3
+    assert metrics["buy_sell_observations"] == 2
+    assert metrics["wait_observations"] == 1
     assert metrics["strategy_version"] == "ema-vwap-rsi-v1"
 
 

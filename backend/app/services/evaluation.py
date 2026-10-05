@@ -141,11 +141,18 @@ def evaluation_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         resolved = [(outcome, multiple) for outcome, multiple in items
                     if outcome and outcome != "unknown"]
         wins = sum(outcome == "win" for outcome, _ in resolved)
+        losses = sum(outcome == "loss" for outcome, _ in resolved)
+        timeouts = sum(outcome == "timeout" for outcome, _ in resolved)
         multiples = [float(multiple) for _, multiple in resolved if multiple is not None]
         return {
+            "observations": len(items),
             "resolved_samples": len(resolved),
             "wins": wins,
+            "losses": losses,
+            "timeouts": timeouts,
+            "unknown": sum(outcome == "unknown" for outcome, _ in items),
             "win_rate": wins / len(resolved) if resolved else None,
+            "decisive_win_rate": wins / (wins + losses) if wins + losses else None,
             "expectancy_r": sum(multiples) / len(multiples) if multiples else None,
         }
 
@@ -168,6 +175,12 @@ def evaluation_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "directional": directional,
         "wait_long": wait_long,
         "wait_short": wait_short,
+        "total_observations": len(versioned),
+        "buy_sell_observations": sum(
+            row.get("direction") in ("BUY", "SELL") for row in versioned
+        ),
+        "wait_observations": sum(row.get("direction") == "WAIT" for row in versioned),
         "pending_observations": sum(row.get("resolution_status") == "pending" for row in versioned),
+        "unknown_observations": sum(row.get("resolution_status") == "unknown" for row in versioned),
         "note": "Rule-based paper evaluation evidence from fetched provider bars; this is not an ML model and does not learn or change rules.",
     }

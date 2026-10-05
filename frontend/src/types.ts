@@ -78,9 +78,14 @@ export type Performance = {
 }
 
 export type PaperEvaluationMetric = {
+  observations: number
   resolved_samples: number
   wins: number
+  losses: number
+  timeouts: number
+  unknown: number
   win_rate: number | null
+  decisive_win_rate: number | null
   expectancy_r: number | null
 }
 
@@ -90,7 +95,11 @@ export type PaperEvaluation = {
   directional: PaperEvaluationMetric
   wait_long: PaperEvaluationMetric
   wait_short: PaperEvaluationMetric
+  total_observations: number
+  buy_sell_observations: number
+  wait_observations: number
   pending_observations: number
+  unknown_observations: number
   note: string
 }
 
