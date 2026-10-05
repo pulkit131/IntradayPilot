@@ -4,8 +4,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    supabase_url: str = ""
-    supabase_anon_key: str = ""
+    supabase_url: str = "https://mbwpxfkptabaclirgesh.supabase.co"
+    supabase_anon_key: str = "sb_publishable_zg62DK-mzzb4l3BqHNJlDQ_VNsqucXu"
     frontend_origin: str = "http://localhost:5173"
     market_data_max_age_minutes: int = 20
     paper_capital_inr: float = 100_000

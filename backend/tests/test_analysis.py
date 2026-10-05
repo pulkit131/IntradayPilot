@@ -118,48 +118,50 @@ def test_personal_journal_endpoint_rejects_missing_bearer(monkeypatch):
 
 
 def test_health_reports_missing_supabase_configuration_without_exposing_values(monkeypatch):
-    from app.config import get_settings
+    from app.config import Settings
     from app.main import health
 
-    monkeypatch.delenv("SUPABASE_URL", raising=False)
-    monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
-    get_settings.cache_clear()
-    try:
-        result = health()
-        assert result == {
-            "status": "degraded",
-            "mode": "paper-trading-only",
-            "supabase_auth_configured": False,
-            "supabase_database_configured": False,
-        }
-    finally:
-        get_settings.cache_clear()
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: Settings(supabase_url="", supabase_anon_key=""),
+    )
+    result = health()
+    assert result == {
+        "status": "degraded",
+        "mode": "paper-trading-only",
+        "supabase_auth_configured": False,
+        "supabase_database_configured": False,
+    }
 
 
 def test_public_config_requires_supabase_and_only_returns_public_credentials(monkeypatch):
     from fastapi import HTTPException
 
-    from app.config import get_settings
+    from app.config import Settings
     from app.main import public_config
 
-    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
-    monkeypatch.setenv("SUPABASE_ANON_KEY", "public-test-key")
-    get_settings.cache_clear()
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: Settings(
+            supabase_url="https://example.supabase.co",
+            supabase_anon_key="public-test-key",
+        ),
+    )
+    assert public_config() == {
+        "supabase_url": "https://example.supabase.co",
+        "supabase_anon_key": "public-test-key",
+    }
+
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: Settings(supabase_url="", supabase_anon_key=""),
+    )
     try:
-        assert public_config() == {
-            "supabase_url": "https://example.supabase.co",
-            "supabase_anon_key": "public-test-key",
-        }
-        monkeypatch.delenv("SUPABASE_URL")
-        get_settings.cache_clear()
-        try:
-            public_config()
-        except HTTPException as error:
-            assert error.status_code == 503
-        else:
-            raise AssertionError("Expected missing Supabase configuration to fail.")
-    finally:
-        get_settings.cache_clear()
+        public_config()
+    except HTTPException as error:
+        assert error.status_code == 503
+    else:
+        raise AssertionError("Expected missing Supabase configuration to fail.")
 
 
 def test_stale_data_disables_signal_and_probability():
