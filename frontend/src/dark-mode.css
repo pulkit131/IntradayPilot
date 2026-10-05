@@ -21,6 +21,7 @@
 .app-shell[data-theme='dark'] .setup-reason,
 .app-shell[data-theme='dark'] .backtest-warning,
 .app-shell[data-theme='dark'] .coming-note,
+.app-shell[data-theme='dark'] .settings-auto,
 .app-shell[data-theme='dark'] .settings-risk-preview,
 .app-shell[data-theme='dark'] .evaluation-primary{background:#202634!important;border-color:#343c4d!important}
 .app-shell[data-theme='dark'] .sidebar{border-right-color:#303747}
@@ -96,6 +97,7 @@
 .app-shell[data-theme='dark'] .backtest-stat-grid span,
 .app-shell[data-theme='dark'] .journal-footer,
 .app-shell[data-theme='dark'] .trade-table-row>div>span,
+.app-shell[data-theme='dark'] .settings-auto>span>b,
 .app-shell[data-theme='dark'] .trade-table-head,
 .app-shell[data-theme='dark'] .roadmap-tag,
 .app-shell[data-theme='dark'] .coming-soon>p,

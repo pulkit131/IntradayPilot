@@ -89,6 +89,7 @@ class PaperTrade(BaseModel):
     status: str
     exit_price: float | None
     pnl: float | None
+    is_automatic: bool = False
     created_at: datetime
     closed_at: datetime | None
 
@@ -97,6 +98,7 @@ class UserSettings(BaseModel):
     paper_capital_inr: float
     paper_risk_percent: float
     daily_allocation_inr: float
+    auto_paper_enabled: bool = False
     daily_allocation_used_inr: float = 0
     daily_allocation_remaining_inr: float = 0
     trading_day: str
@@ -106,6 +108,7 @@ class UserSettingsUpdate(BaseModel):
     paper_capital_inr: float = Field(gt=0, le=100_000_000)
     paper_risk_percent: float = Field(gt=0, le=5)
     daily_allocation_inr: float = Field(gt=0, le=100_000_000)
+    auto_paper_enabled: bool | None = None
 
 
 class BacktestRequest(BaseModel):

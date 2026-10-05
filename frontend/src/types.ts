@@ -63,6 +63,7 @@ export type PaperTrade = {
   status: string
   exit_price: number | null
   pnl: number | null
+  is_automatic: boolean
   created_at: string
   closed_at: string | null
 }
@@ -109,5 +110,6 @@ export type RiskSettings = {
   daily_allocation_inr: number
   daily_allocation_used_inr: number
   daily_allocation_remaining_inr: number
+  auto_paper_enabled: boolean
   trading_day: string
 }

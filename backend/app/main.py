@@ -70,7 +70,7 @@ async def _user_settings(user: AuthenticatedUser) -> UserSettings:
     settings = get_settings()
     rows = await rest_request(
         "GET", "user_settings", user,
-        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr", "limit": "1"},
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled", "limit": "1"},
     )
     if not rows:
         await rest_request(
@@ -81,12 +81,13 @@ async def _user_settings(user: AuthenticatedUser) -> UserSettings:
                 "paper_capital_inr": settings.paper_capital_inr,
                 "paper_risk_percent": settings.paper_risk_percent,
                 "daily_allocation_inr": settings.paper_capital_inr,
+                "auto_paper_enabled": False,
             },
             prefer="resolution=ignore-duplicates,return=minimal",
         )
         rows = await rest_request(
             "GET", "user_settings", user,
-            query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr", "limit": "1"},
+            query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled", "limit": "1"},
         )
     if not rows:
         raise HTTPException(status_code=502, detail="Could not load personal risk settings.")
@@ -123,8 +124,8 @@ async def update_trading_settings(
     rows = await rest_request(
         "PATCH", "user_settings",
         user,
-        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr"},
-        payload={**payload.model_dump(), "updated_at": datetime.now(timezone.utc).isoformat()},
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled"},
+        payload={**payload.model_dump(exclude_none=True), "updated_at": datetime.now(timezone.utc).isoformat()},
         prefer="return=representation",
     )
     if not rows:
@@ -194,11 +195,22 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
                 capital=settings.paper_capital_inr,
                 risk_percent=settings.paper_risk_percent,
                 daily_allocation_remaining=settings.daily_allocation_remaining_inr,
+                allow_low_sample_candidate=settings.auto_paper_enabled,
             )
             completed = frame.loc[
                 frame.index + pd.Timedelta(minutes=5) <= pd.Timestamp.now(tz="UTC")
             ]
             await _auto_close_paper_trades(user, symbol, completed, open_trades)
+            if settings.auto_paper_enabled and item.signal.enabled:
+                created_trade = await _create_automatic_paper_trade(user, item, completed, open_trades)
+                if created_trade:
+                    reserved = float(created_trade["entry"]) * int(created_trade["quantity"])
+                    settings = settings.model_copy(update={
+                        "daily_allocation_used_inr": settings.daily_allocation_used_inr + reserved,
+                        "daily_allocation_remaining_inr": max(
+                            0, settings.daily_allocation_remaining_inr - reserved,
+                        ),
+                    })
             observation = make_observation(symbol, item, completed)
             if observation:
                 await _record_and_resolve_observations(user, symbol, completed, observation)
@@ -215,6 +227,52 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
             ))
     rows.sort(key=lambda item: (item.data.quality == "good", item.opportunity_score or 0), reverse=True)
     return OpportunitiesResponse(opportunities=rows, updated_at=datetime.now(timezone.utc))
+
+
+async def _create_automatic_paper_trade(
+    user: AuthenticatedUser,
+    opportunity: Opportunity,
+    frame: pd.DataFrame,
+    open_trades: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    signal = opportunity.signal
+    if (
+        frame.empty
+        or not signal.enabled
+        or signal.direction == "WAIT"
+        or signal.stop_loss is None
+        or len(signal.targets) < 2
+        or signal.quantity is None
+        or signal.quantity < 1
+    ):
+        return None
+    if any(row["symbol"] == opportunity.symbol for row in open_trades):
+        return None
+
+    signal_bar_time = frame.index[-1].isoformat()
+    rows = await rest_request(
+        "POST", "paper_trades", user,
+        query={
+            "on_conflict": "user_id,symbol,signal_bar_time,strategy_version",
+        },
+        payload={
+            "symbol": opportunity.symbol,
+            "direction": signal.direction,
+            "entry": float(frame["Close"].iloc[-1]),
+            "stop_loss": signal.stop_loss,
+            "target": signal.targets[1],
+            "quantity": signal.quantity,
+            "signal_reason": f"Auto-paper · {signal.reason}"[:500],
+            "is_automatic": True,
+            "signal_bar_time": signal_bar_time,
+            "strategy_version": STRATEGY_VERSION,
+        },
+        prefer="resolution=ignore-duplicates,return=representation",
+    )
+    if rows:
+        open_trades.append(rows[0])
+        return rows[0]
+    return None
 
 
 async def _auto_close_paper_trades(

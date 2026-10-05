@@ -41,6 +41,17 @@ This is a record of meaningful product and engineering choices made while buildi
 | Add separate `flow.md`, `knowledge.md`, and this `decisions.md`. | The user asked for distinct execution flow, capability guidance, and an ongoing rationale log; keeping each focused makes the project easier to understand and maintain. |
 | Document existing limitations alongside features. | The Yahoo Finance data source, active-app scan requirement, approximate paper fills, and lack of model learning materially affect how results should be interpreted. |
 
+## 2026-10-06 — Opt-in automatic paper trading
+
+| Decision | Reason |
+| --- | --- |
+| Keep automatic entries off by default and expose an explicit per-user Settings opt-in. | Paper positions should never appear without the account holder knowingly choosing automation. |
+| Permit technically valid, adequately fresh BUY/SELL candidates below 30 historical examples when the user opts in, while leaving frequency/probability null. | The 30-example threshold controls whether a historical frequency is reportable; coupling it to entry eligibility prevented the simulator from collecting its own outcomes. The app must not invent confidence for small samples. |
+| Keep market-hours, completed/fresh-data, position-sizing, per-trade risk, and daily-allocation guards for automatic entries. | Automation should not bypass the same safety checks as manual paper positions. |
+| Limit automatic positions to one open paper position per stock, enforce with a settings-row lock and database trigger, and deduplicate by user/stock/signal-bar/strategy. | Client checks alone can race across simultaneous refreshes; database enforcement provides a final guard and stable idempotency. Existing manual positions in that stock also prevent an automatic overlap. |
+| Use the existing authenticated 60-second watchlist scan and bar-based exit monitor; do not add a public endpoint, service-role key, cron, or broker integration. | This reuses current user-scoped data access and explicitly limits operation to when the signed-in app is active. |
+| Label automatic rows in the private journal and retain rule version/bar provenance. | Users can distinguish simulated auto entries from manually accepted ones and inspect their origin. Outcomes are review data, not self-training; fixed rules are not altered. |
+
 ## 2026-10-05 — Explaining backtest and evaluation metrics
 
 | Decision | Reason |

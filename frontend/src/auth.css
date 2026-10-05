@@ -27,6 +27,11 @@
 .settings-form input{width:100%;height:38px;border:1px solid #e6e8ef;border-radius:6px;padding:0 10px;font:11px 'DM Sans',sans-serif;color:#30364a;outline:none}
 .settings-form input:focus{border-color:#8992d6;box-shadow:0 0 0 3px #eff0ff}
 .settings-form label small{font-size:8px;font-weight:400;color:#989daa}
+.settings-form .settings-auto{display:flex;flex-direction:row;align-items:flex-start;gap:10px;padding:12px;border:1px solid #e9ebf2;border-radius:6px;background:#fafaff}
+.settings-form .settings-auto input[type=checkbox]{width:15px;height:15px;flex:0 0 15px;margin:1px 0 0;accent-color:#6873c8}
+.settings-auto>span{display:flex;flex-direction:column;gap:5px}
+.settings-auto>span>b{font-size:10px;color:#454b5c}
+.settings-auto>span>small{line-height:1.5}
 .settings-risk-preview{display:flex;align-items:center;gap:8px;margin:18px 0;padding:11px;border-radius:6px;background:#f7f8fc;color:#757b8a;font-size:9px}
 .settings-risk-preview svg{color:#727bc4}
 .settings-risk-preview b{margin-left:auto;color:#30364a;font-size:11px}

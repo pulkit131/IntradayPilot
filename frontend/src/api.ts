@@ -67,7 +67,7 @@ export const api = {
     supabase_database_configured: boolean
   }>('/api/health'),
   settings: () => get<RiskSettings>('/api/settings'),
-  saveSettings: async (payload: Pick<RiskSettings, 'paper_capital_inr' | 'paper_risk_percent' | 'daily_allocation_inr'>) => {
+  saveSettings: async (payload: Pick<RiskSettings, 'paper_capital_inr' | 'paper_risk_percent' | 'daily_allocation_inr' | 'auto_paper_enabled'>) => {
     const response = await request('/api/settings', { method: 'PUT', body: JSON.stringify(payload) })
     if (!response.ok) throw await requestError(response, 'Could not save your risk settings.')
     return response.json() as Promise<RiskSettings>

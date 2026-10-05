@@ -28,18 +28,19 @@ On each `App.refresh`:
 - `make_observation` in `backend/app/services/evaluation.py` builds compact BUY/SELL/WAIT context for the latest completed bar.
 - `_record_and_resolve_observations` in `backend/app/main.py` loads pending rows for that symbol, calls `resolve_row` with subsequent provider bars, updates resolved outcomes, and upserts the current observation. The unique key prevents duplicates on repeat refreshes.
 - `_auto_close_paper_trades` checks subsequent completed bars against open paper trade stops/targets and updates the trade journal when a level is reached. Stop takes precedence on a same-bar collision.
+- When `user_settings.auto_paper_enabled` is true, `analyze` leaves a technically eligible BUY/SELL candidate available even below the historical 30-example frequency threshold (with probability still null). `opportunities` submits a simulated journal row with signal-bar and strategy provenance. Position sizing uses the remaining allocation as it is consumed across the watchlist. The database trigger rechecks opt-in, risk, total open notional, and same-stock open-position limits; a unique key prevents repeated entries for the same symbol/bar/strategy.
 - `GET /api/evaluation` calls `evaluation_metrics` to summarize the signed-in user's observations. WAIT long and short diagnostics remain separate from BUY/SELL call results and journal P&L.
 - Refresh also loads `GET /api/trades`, `GET /api/performance`, `GET /api/settings`, and `GET /api/universe` for journal, totals, risk limits, and symbols.
 
-Scans, evaluation resolution, and simulated paper exits happen only when the authenticated app refresh runs and the provider supplies usable bars. There is no scheduled worker or Vercel cron.
+Scans, automatic paper entries, evaluation resolution, and simulated paper exits happen only when the authenticated app refresh runs and the provider supplies usable bars. Automatic mode is off by default, can be enabled in Settings, and sends no broker orders. There is no scheduled worker or Vercel cron.
 
 ## Settings and sizing
 
-1. The Settings page in `frontend/src/App.tsx` submits reference paper capital, maximum risk percentage, and daily paper allocation through `api.saveSettings`.
+1. The Settings page in `frontend/src/App.tsx` submits reference paper capital, maximum risk percentage, daily paper allocation, and the automatic-paper opt-in through `api.saveSettings`.
 2. `PUT /api/settings` validates the request using `UserSettingsUpdate`.
 3. The API updates only the signed-in user's `user_settings` row and returns open-position notional used and remaining.
 4. `calculate_position_size` in `backend/app/services/risk.py` caps shares by both risk-at-stop and remaining allocation.
-5. `POST /api/trades` repeats the budget check. The `paper_trade_budget_guard` trigger in migration 002 rechecks it inside Postgres to protect against bypasses/races.
+5. `POST /api/trades` repeats the manual-trade budget check. The `paper_trade_budget_guard` trigger in migration 003 enforces risk and allocation inside Postgres; for automatic rows it additionally verifies the user's opt-in and same-stock open-position limit.
 
 Reference capital × risk percentage gives the per-trade rupee risk budget. Daily allocation is a separate notional cap. Open positions continue to use allocation across India-local date rollover.
 
@@ -59,5 +60,6 @@ Reference capital × risk percentage gives the per-trade rupee risk budget. Dail
 
 - Migration 001 creates `paper_trades` and `user_settings`, including user-scoped RLS.
 - Migration 002 adds daily allocation, its budget trigger, and `signal_observations` with RLS and a deduplication key.
+- Migration 003 adds default-off `auto_paper_enabled`, journal provenance/idempotency fields, and database guards for automatic entries.
 - Supabase Auth owns the account identities. App tables are shared tables keyed by `user_id`, not a separate physical table per account.
 - No market-bar archive, login-location field, service-role key, or shared public signal write endpoint is used.

@@ -111,6 +111,7 @@ def analyze(
     capital: float | None = None,
     risk_percent: float | None = None,
     daily_allocation_remaining: float | None = None,
+    allow_low_sample_candidate: bool = False,
 ) -> Opportunity:
     if frame.empty:
         raise ValueError(f"No market data returned for {symbol}")
@@ -174,10 +175,12 @@ def analyze(
         )
 
     probability, samples = _historical_probability(enriched.iloc[:-1], direction) if direction != "WAIT" else (None, 0)
-    enabled = direction != "WAIT" and probability is not None
-    if direction != "WAIT" and probability is None:
+    enabled = direction != "WAIT" and (probability is not None or allow_low_sample_candidate)
+    if direction != "WAIT" and probability is None and not allow_low_sample_candidate:
         reason += f" Only {samples} resolved historical examples; at least {MINIMUM_SAMPLES} are required before a paper setup is enabled."
         direction = "WAIT"
+    elif direction != "WAIT" and probability is None:
+        reason += f" Historical frequency unavailable: {samples} resolved examples; {MINIMUM_SAMPLES} are required to report it."
     entry_low = entry_high = stop = None
     targets: list[float] = []
     rr = None

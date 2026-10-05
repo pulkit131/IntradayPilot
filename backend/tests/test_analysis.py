@@ -430,12 +430,97 @@ def test_insufficient_sample_does_not_report_arbitrary_probability():
     assert result.signal.enabled is False
 
 
+def test_opted_in_auto_mode_can_use_directional_candidate_below_sample_threshold(monkeypatch):
+    import app.services.analysis as analysis
+
+    original_add_indicators = analysis.add_indicators
+
+    def candidate_indicators(frame):
+        enriched = original_add_indicators(frame)
+        latest = enriched.index[-1]
+        price = float(enriched.at[latest, "Close"])
+        enriched.at[latest, "EMA20"] = price - 1
+        enriched.at[latest, "EMA50"] = price - 2
+        enriched.at[latest, "VWAP"] = price - 3
+        enriched.at[latest, "RSI"] = 60
+        enriched.at[latest, "ATR"] = 1
+        enriched.at[latest, "RVOL"] = 2
+        return enriched
+
+    monkeypatch.setattr(analysis, "add_indicators", candidate_indicators)
+    monkeypatch.setattr(analysis, "timeframe_trends", lambda frame: {
+        "5m": "Bullish", "15m": "Bullish", "30m": "Bullish", "1h": "Bullish", "1d": "Bullish",
+    })
+    monkeypatch.setattr(analysis, "market_is_open", lambda now=None: True)
+    monkeypatch.setattr(analysis, "_historical_probability", lambda frame, direction: (None, 7))
+
+    result = analyze("TEST.NS", "Test", sample_bars(), allow_low_sample_candidate=True)
+
+    assert result.signal.direction == "BUY"
+    assert result.signal.enabled is True
+    assert result.signal.probability is None
+    assert result.signal.sample_size == 7
+    assert "Historical frequency unavailable" in result.signal.reason
+
+
 def test_fresh_opportunity_score_stays_within_documented_scale(monkeypatch):
     monkeypatch.setattr("app.services.analysis.market_is_open", lambda now=None: True)
     result = analyze("TEST.NS", "Test", sample_bars())
     assert result.opportunity_score is not None
     assert 0 <= result.opportunity_score <= 100
     assert result.data.quality == "good"
+
+
+def test_automatic_paper_entry_is_marked_idempotently_and_skips_open_symbol(monkeypatch):
+    from app.auth import AuthenticatedUser
+    from app.main import _create_automatic_paper_trade
+    from app.schemas import DataStatus, Opportunity, Signal
+    from app.services.evaluation import STRATEGY_VERSION
+
+    inserted: list[dict] = []
+
+    async def fake_rest(method, resource, user, *, query=None, payload=None, prefer=None):
+        assert method == "POST"
+        assert resource == "paper_trades"
+        assert query == {"on_conflict": "user_id,symbol,signal_bar_time,strategy_version"}
+        assert prefer == "resolution=ignore-duplicates,return=representation"
+        inserted.append(payload)
+        return [{
+            **payload, "id": 1, "status": "open",
+            "entry": payload["entry"], "quantity": payload["quantity"],
+        }]
+
+    monkeypatch.setattr("app.main.rest_request", fake_rest)
+    frame = sample_bars()
+    entry = float(frame["Close"].iloc[-1])
+    opportunity = Opportunity(
+        symbol="TEST.NS", company="Test", price=entry, change_percent=0,
+        indicators={}, timeframe_trend={},
+        signal=Signal(
+            direction="BUY", enabled=True, reason="Test candidate",
+            stop_loss=entry - 1, targets=[entry + 1, entry + 1.5],
+            quantity=2,
+        ),
+        data=DataStatus(
+            source="test", observed_at=frame.index[-1].to_pydatetime(),
+            freshness_minutes=0, quality="good", message="Fresh",
+        ),
+    )
+    user = AuthenticatedUser(
+        id="11111111-1111-4111-8111-111111111111",
+        access_token="test-user-token",
+    )
+    opened: list[dict] = []
+
+    created = asyncio.run(_create_automatic_paper_trade(user, opportunity, frame, opened))
+    repeated = asyncio.run(_create_automatic_paper_trade(user, opportunity, frame, opened))
+
+    assert created is not None
+    assert repeated is None
+    assert len(inserted) == 1
+    assert inserted[0]["is_automatic"] is True
+    assert inserted[0]["strategy_version"] == STRATEGY_VERSION
+    assert len(opened) == 1
 
 
 def test_backtest_runs_fixed_rule_with_explicit_provider_bars(monkeypatch):
@@ -480,6 +565,7 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
                     "paper_capital_inr": payload["paper_capital_inr"],
                     "paper_risk_percent": payload["paper_risk_percent"],
                     "daily_allocation_inr": payload["daily_allocation_inr"],
+                    "auto_paper_enabled": False,
                 })
                 return None
             if method == "PATCH":
@@ -537,11 +623,18 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             assert saved.status_code == 200
             assert saved.json()["paper_risk_percent"] == 0.25
             assert saved.json()["daily_allocation_remaining_inr"] == 1_000
+            auto_enabled = await client.put("/api/settings", json={
+                "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
+                "daily_allocation_inr": 1_000, "auto_paper_enabled": True,
+            })
+            assert auto_enabled.status_code == 200
+            assert auto_enabled.json()["auto_paper_enabled"] is True
             risk_budget = await client.put("/api/settings", json={
                 "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
                 "daily_allocation_inr": 100_000,
             })
             assert risk_budget.status_code == 200
+            assert risk_budget.json()["auto_paper_enabled"] is True
             risk_violation = await client.post("/api/trades", json={
                 "symbol": "RELIANCE.NS", "direction": "BUY", "entry": 100,
                 "stop_loss": 99, "target": 102, "quantity": 501,
