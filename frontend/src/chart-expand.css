@@ -1,0 +1,33 @@
+.opportunity-layout.chart-expanded {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.chart-expanded .opportunity-list {
+  display: none;
+}
+
+.chart-expanded .setup-card {
+  width: 100%;
+}
+
+.chart-expanded .chart-canvas {
+  height: min(58vh, 560px);
+}
+
+.chart-expanded .chart-empty {
+  min-height: min(58vh, 560px);
+}
+
+.chart-expand-button {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+}
+
+.chart-expand-button:hover {
+  background: #f1f2f8;
+}
+
+.app-shell[data-theme='dark'] .chart-expand-button:hover {
+  background: #2a3040;
+}

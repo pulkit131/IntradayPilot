@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createChart, ColorType, CandlestickSeries, HistogramSeries, LineSeries, type UTCTimestamp } from 'lightweight-charts'
 import type { Opportunity } from './types'
 
-export default function MarketChart({ selected, darkMode = false }: { selected: Opportunity | null; darkMode?: boolean }) {
+export default function MarketChart({ selected, darkMode = false, expanded = false }: { selected: Opportunity | null; darkMode?: boolean; expanded?: boolean }) {
   const container = useRef<HTMLDivElement>(null)
   const [chartError, setChartError] = useState(false)
 
@@ -10,9 +10,10 @@ export default function MarketChart({ selected, darkMode = false }: { selected: 
     setChartError(false)
     if (!container.current || !selected) return
     let active = true
+    const chartHeight = container.current.clientHeight
     const chart = createChart(container.current, {
       width: container.current.clientWidth,
-      height: 266,
+      height: chartHeight,
       layout: {
         background: { type: ColorType.Solid, color: darkMode ? '#1b202c' : '#ffffff' },
         textColor: darkMode ? '#a4adbd' : '#7c8498',
@@ -71,14 +72,19 @@ export default function MarketChart({ selected, darkMode = false }: { selected: 
         chart.timeScale().fitContent()
       }).catch(() => { if (active) setChartError(true) })
     const observer = new ResizeObserver(entries => {
-      if (entries[0] && active) chart.applyOptions({ width: entries[0].contentRect.width })
+      if (entries[0] && active) {
+        chart.applyOptions({
+          width: entries[0].contentRect.width,
+          height: entries[0].contentRect.height,
+        })
+      }
     })
     observer.observe(container.current)
     return () => { active = false; observer.disconnect(); chart.remove() }
-  }, [selected, darkMode])
+  }, [selected, darkMode, expanded])
 
   if (!selected || selected.data.quality !== 'good' || chartError) {
     return <div className="chart-empty"><div className="chart-empty-icon">⌁</div><strong>Chart data unavailable</strong><span>Fresh intraday bars will appear here when the provider is reachable.</span></div>
   }
-  return <div ref={container} className="chart-canvas" />
+  return <div ref={container} className={`chart-canvas ${expanded ? 'chart-canvas-expanded' : ''}`} />
 }

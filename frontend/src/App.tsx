@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, BookOpen, ChevronDown, CircleHelp, Moon, Sun,
   Clock3, Command, Compass, ExternalLink, FileChartColumnIncreasing,
-  LayoutDashboard, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, Search, Settings2, ShieldCheck,
+  LayoutDashboard, LogOut, Maximize2, Menu, Minimize2, MoreHorizontal, Plus, RefreshCw, Search, Settings2, ShieldCheck,
   SlidersHorizontal, Sparkles, TrendingDown, TrendingUp, X,
 } from 'lucide-react'
 import { api } from './api'
@@ -15,6 +15,7 @@ import type { User } from '@supabase/supabase-js'
 import './evaluation.css'
 import './model-health.css'
 import './dark-mode.css'
+import './chart-expand.css'
 
 type Tab = 'Overview' | 'Watchlist' | 'Paper journal' | 'Backtest' | 'Model health' | 'Settings'
 
@@ -30,6 +31,7 @@ function App() {
     window.localStorage.getItem('intradaypilot-theme')
     ?? window.localStorage.getItem('marketdesk-theme')
   ) === 'dark')
+  const [chartExpanded, setChartExpanded] = useState(false)
   const [authUser, setAuthUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -274,7 +276,7 @@ function App() {
               <small>Open paper positions consume allocation; this is a sizing limit, not actual investment funds.</small>
             </section>
             <div className="section-heading opportunity-heading"><div><div className="section-title-row"><h2>{tab === 'Watchlist' ? 'NSE liquid watchlist' : "Today's opportunities"}</h2><span className="count-pill">{displayItems.length} scanned</span><span className="freshness-label"><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Provider bars fresh' : 'Awaiting fresh data'}</span></div><p>Ranked by a transparent technical score; liquidity and news data are unavailable in this MVP.</p></div><button className="text-button" onClick={() => setTab('Watchlist')}>View watchlist <ArrowUpRight size={14}/></button></div>
-            <section className="opportunity-layout">
+            <section className={`opportunity-layout ${chartExpanded ? 'chart-expanded' : ''}`}>
               <div className="opportunity-list">
                 <div className="table-header"><span>STOCK</span><span>LAST PRICE</span><span>CHANGE</span><span>SETUP</span><span>ENTRY ZONE</span><span>STOP LOSS</span><span>R:R</span><span/></div>
                 {loading && !displayItems.length ? <div className="loading-state"><span className="loader"/> Fetching provider data. This may take a moment…</div> : displayItems.map((item, index) => <OpportunityRow key={item.symbol} item={item} rank={index + 1} selected={selected?.symbol === item.symbol} onSelect={() => setSelected(item)} onAccept={() => void acceptTrade(item)}/>)}
@@ -282,11 +284,11 @@ function App() {
                 <div className="table-footer"><span><span className="status-dot"/>{opportunities.length ? `Scanned ${opportunities.length} liquid names` : 'Scanner waiting for market data'}</span><span>Provider · Yahoo Finance <Clock3 size={12}/> {time(overview?.updated_at)}</span></div>
               </div>
               <aside className="setup-card">
-                <div className="setup-card-header"><div><span className="live-eyebrow"><span className="status-dot"/> SELECTED SETUP</span><h3>{selected?.symbol.replace('.NS', '') ?? '—'} <small>NSE</small></h3><p>{selected?.company ?? 'Select a candidate to inspect'}</p></div><button className="more-button" aria-label="More setup actions"><MoreHorizontal size={18}/></button></div>
+                <div className="setup-card-header"><div><span className="live-eyebrow"><span className="status-dot"/> SELECTED SETUP</span><h3>{selected?.symbol.replace('.NS', '') ?? '—'} <small>NSE</small></h3><p>{selected?.company ?? 'Select a candidate to inspect'}</p></div><button className="more-button chart-expand-button" type="button" aria-label={chartExpanded ? 'Collapse selected setup' : 'Expand selected setup'} aria-expanded={chartExpanded} title={chartExpanded ? 'Collapse selected setup' : 'Expand selected setup'} onClick={() => setChartExpanded(expanded => !expanded)}>{chartExpanded ? <Minimize2 size={17}/> : <Maximize2 size={17}/>}</button></div>
                 <div className="setup-direction-row"><span className={`signal-badge ${(selected?.signal.direction ?? 'WAIT').toLowerCase()}`}>{selected?.signal.direction === 'BUY' ? <TrendingUp size={14}/> : selected?.signal.direction === 'SELL' ? <TrendingDown size={14}/> : <Activity size={14}/>} {selected?.signal.direction ?? 'WAIT'}</span><span className="setup-status">{selected?.signal.enabled ? 'Setup available' : 'No trade'}</span><span className="opportunity-score">OPPORTUNITY SCORE <b>{selected?.opportunity_score ?? '—'}<small>/100</small></b></span></div>
                 <div className="timeframe-row">{['5m', '15m', '30m', '1h', '1d'].map(frame => <span key={frame}><small>{frame}</small><b className={(selected?.timeframe_trend[frame] ?? 'Unavailable').toLowerCase()}>{selected?.timeframe_trend[frame] ?? '—'}</b></span>)}</div>
                 <div className="price-chart-heading"><div><span>LAST TRADED</span><b>{money(selected?.price)}</b></div><span className={selected?.change_percent != null && selected.change_percent >= 0 ? 'positive' : 'negative'}>{percent(selected?.change_percent)}</span><span className="chart-timeframe">5m <ChevronDown size={12}/></span></div>
-                <div className="chart-wrap"><MarketChart selected={selected} darkMode={darkMode}/></div>
+                <div className="chart-wrap"><MarketChart selected={selected} darkMode={darkMode} expanded={chartExpanded}/></div>
                 <div className="chart-legend"><span><i className="legend-candle"/>Price</span><span><i className="legend-volume"/>Volume</span><span><i className="legend-ema"/>EMA20</span><span><i className="legend-ema50"/>EMA50</span><span><i className="legend-ema100"/>EMA100</span><span><i className="legend-ema200"/>EMA200</span><span><i className="legend-vwap"/>VWAP</span></div>
                 <div className="setup-levels"><div><span>ENTRY ZONE</span><b>{selected?.signal.entry_low ? `${money(selected.signal.entry_low)} – ${money(selected.signal.entry_high)}` : '—'}</b></div><div><span>STOP LOSS</span><b className="level-stop">{money(selected?.signal.stop_loss)}</b></div><div><span>TARGETS 1 / 2 / 3</span><b className="level-target">{selected?.signal.targets.length ? selected.signal.targets.map(level => money(level)).join(' / ') : '—'}</b></div><div><span>RISK / REWARD (T2)</span><b>{selected?.signal.risk_reward ? `1 : ${selected.signal.risk_reward}` : '—'}</b></div></div>
                 <div className="setup-reason"><span className="reason-icon"><Sparkles size={13}/></span><p>{selected?.signal.reason ?? 'Select a stock for setup analysis.'}</p></div>
