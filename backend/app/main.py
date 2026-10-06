@@ -178,7 +178,7 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
         "GET", "paper_trades", user,
         query={
             "status": "eq.open",
-            "select": "id,symbol,direction,entry,stop_loss,target,quantity,created_at",
+            "select": "id,symbol,direction,entry,stop_loss,target,target_one,trailing_active,trail_extreme,last_exit_bar_at,quantity,created_at",
             "limit": "10000",
         },
     )
@@ -244,7 +244,7 @@ async def _create_automatic_paper_trade(
         or not signal.enabled
         or signal.direction == "WAIT"
         or signal.stop_loss is None
-        or len(signal.targets) < 2
+        or len(signal.targets) < 3
         or signal.quantity is None
         or signal.quantity < 1
     ):
@@ -263,7 +263,11 @@ async def _create_automatic_paper_trade(
             "direction": signal.direction,
             "entry": float(frame["Close"].iloc[-1]),
             "stop_loss": signal.stop_loss,
-            "target": signal.targets[1],
+            "target": signal.targets[2],
+            "target_one": signal.targets[0],
+            "trailing_active": False,
+            "trail_extreme": None,
+            "last_exit_bar_at": signal_bar_time,
             "quantity": signal.quantity,
             "signal_reason": f"Auto-paper · {signal.reason}"[:500],
             "is_automatic": True,
@@ -287,24 +291,73 @@ async def _auto_close_paper_trades(
     """Apply conservative stop/target exits from completed bars to paper trades only."""
     if frame.empty:
         return
+    enriched = add_indicators(frame)
     for trade in open_trades:
         if trade["symbol"] != symbol:
             continue
         created_at = pd.Timestamp(trade["created_at"])
         if created_at.tzinfo is None:
             created_at = created_at.tz_localize("UTC")
-        subsequent = frame.loc[frame.index > created_at]
-        for _, bar in subsequent.iterrows():
+        last_exit_bar_at = trade.get("last_exit_bar_at")
+        last_processed = pd.Timestamp(last_exit_bar_at) if last_exit_bar_at else created_at
+        if last_processed.tzinfo is None:
+            last_processed = last_processed.tz_localize("UTC")
+        subsequent = enriched.loc[enriched.index > max(created_at, last_processed)]
+        for bar_time, bar in subsequent.iterrows():
             direction = trade["direction"]
             stop = float(trade["stop_loss"])
             target = float(trade["target"])
+            target_one = trade.get("target_one")
+            trailing_active = bool(trade.get("trailing_active", False))
             if direction == "BUY":
                 stop_hit = float(bar["Low"]) <= stop
                 target_hit = float(bar["High"]) >= target
+                target_one_hit = target_one is not None and float(bar["High"]) >= float(target_one)
             else:
                 stop_hit = float(bar["High"]) >= stop
                 target_hit = float(bar["Low"]) <= target
+                target_one_hit = target_one is not None and float(bar["Low"]) <= float(target_one)
+
+            update_payload: dict[str, Any] | None = None
+            if target_one_hit and not trailing_active:
+                atr_value = bar.get("ATR")
+                if pd.notna(atr_value) and float(atr_value) > 0:
+                    atr = float(atr_value)
+                    if direction == "BUY":
+                        extreme = float(bar["High"])
+                        next_stop = max(float(trade["entry"]), stop, extreme - atr)
+                    else:
+                        extreme = float(bar["Low"])
+                        next_stop = min(float(trade["entry"]), stop, extreme + atr)
+                    update_payload = {
+                        "trailing_active": True,
+                        "trail_extreme": extreme,
+                        "stop_loss": next_stop,
+                    }
+            elif trailing_active:
+                extreme = float(trade["trail_extreme"])
+                atr_value = bar.get("ATR")
+                if pd.notna(atr_value) and float(atr_value) > 0:
+                    atr = float(atr_value)
+                    if direction == "BUY":
+                        extreme = max(extreme, float(bar["High"]))
+                        next_stop = max(stop, float(trade["entry"]), extreme - atr)
+                    else:
+                        extreme = min(extreme, float(bar["Low"]))
+                        next_stop = min(stop, float(trade["entry"]), extreme + atr)
+                    if next_stop != stop or extreme != float(trade["trail_extreme"]):
+                        update_payload = {
+                            "trailing_active": True,
+                            "trail_extreme": extreme,
+                            "stop_loss": next_stop,
+                        }
+
             if not stop_hit and not target_hit:
+                if update_payload is None:
+                    update_payload = {}
+                update_payload["last_exit_bar_at"] = bar_time.isoformat()
+                if not await _advance_paper_trade_state(user, trade, update_payload):
+                    break
                 continue
 
             # If a bar crosses both levels, resolve it as a stop. A gap through
@@ -323,19 +376,57 @@ async def _auto_close_paper_trades(
                 (exit_price - float(trade["entry"])) if direction == "BUY"
                 else (float(trade["entry"]) - exit_price)
             ) * int(trade["quantity"])
-            await rest_request(
+            closed = await rest_request(
                 "PATCH", "paper_trades", user,
-                query={"id": f"eq.{trade['id']}", "status": "eq.open", "select": "*"},
+                query={
+                    "id": f"eq.{trade['id']}", "status": "eq.open",
+                    "stop_loss": f"eq.{trade['stop_loss']}",
+                    "last_exit_bar_at": (
+                        "is.null" if trade.get("last_exit_bar_at") is None
+                        else f"eq.{trade['last_exit_bar_at']}"
+                    ),
+                    "select": "*",
+                },
                 payload={
                     "status": status,
                     "exit_price": exit_price,
                     "pnl": pnl,
                     "closed_at": datetime.now(timezone.utc).isoformat(),
                 },
-                prefer="return=minimal",
+                prefer="return=representation",
             )
+            if not closed:
+                break
             open_trades.remove(trade)
             break
+
+
+async def _advance_paper_trade_state(
+    user: AuthenticatedUser,
+    trade: dict[str, Any],
+    updates: dict[str, Any],
+) -> bool:
+    query = {
+        "id": f"eq.{trade['id']}",
+        "status": "eq.open",
+        "stop_loss": f"eq.{trade['stop_loss']}",
+        "trailing_active": f"eq.{str(bool(trade.get('trailing_active', False))).lower()}",
+        "select": "*",
+    }
+    last_exit_bar_at = trade.get("last_exit_bar_at")
+    query["last_exit_bar_at"] = "is.null" if last_exit_bar_at is None else f"eq.{last_exit_bar_at}"
+    current_extreme = trade.get("trail_extreme")
+    query["trail_extreme"] = "is.null" if current_extreme is None else f"eq.{current_extreme}"
+    updated = await rest_request(
+        "PATCH", "paper_trades", user,
+        query=query,
+        payload=updates,
+        prefer="return=representation",
+    )
+    if updated:
+        trade.update(updated[0])
+        return True
+    return False
 
 
 async def _record_and_resolve_observations(
@@ -545,8 +636,20 @@ async def create_trade(
             status_code=422,
             detail="New paper trades can only be opened between 9:30 AM and 3:15 PM IST on weekdays.",
         )
-    if (payload.direction == "BUY" and not payload.stop_loss < payload.entry < payload.target) or (
-        payload.direction == "SELL" and not payload.target < payload.entry < payload.stop_loss
+    if (
+        payload.direction == "BUY"
+        and (
+            not payload.stop_loss < payload.entry < payload.target
+            or payload.target_one is not None
+            and not payload.entry < payload.target_one < payload.target
+        )
+    ) or (
+        payload.direction == "SELL"
+        and (
+            not payload.target < payload.entry < payload.stop_loss
+            or payload.target_one is not None
+            and not payload.target < payload.target_one < payload.entry
+        )
     ):
         raise HTTPException(status_code=422, detail="Entry, stop, and target levels do not match the trade direction.")
     settings = await _settings_with_allocation(user)

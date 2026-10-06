@@ -32,7 +32,7 @@ Requirements: Python 3.11+ and Node.js 20+.
 
 Alternatively, with Docker Compose installed, set the Supabase environment variables and run `docker compose up --build` from the project root.
 
-Create a Supabase project and run [`backend/migrations/001_personal_data.sql`](./backend/migrations/001_personal_data.sql), [`backend/migrations/002_allocation_and_evaluation.sql`](./backend/migrations/002_allocation_and_evaluation.sql), [`backend/migrations/003_automatic_paper_trading.sql`](./backend/migrations/003_automatic_paper_trading.sql), [`backend/migrations/004_paper_entry_window.sql`](./backend/migrations/004_paper_entry_window.sql), and [`backend/migrations/005_single_open_position.sql`](./backend/migrations/005_single_open_position.sql), in order, in its SQL editor before using accounts, the paper journal, evaluation panel, or automatic paper mode. Migration 003 adds the default-off user opt-in and automatic-trade provenance. Migration 004 enforces the weekday 9:30 AM–3:15 PM IST entry window. Migration 005 enforces one open position across the account.
+Create a Supabase project and run [`backend/migrations/001_personal_data.sql`](./backend/migrations/001_personal_data.sql), [`backend/migrations/002_allocation_and_evaluation.sql`](./backend/migrations/002_allocation_and_evaluation.sql), [`backend/migrations/003_automatic_paper_trading.sql`](./backend/migrations/003_automatic_paper_trading.sql), [`backend/migrations/004_paper_entry_window.sql`](./backend/migrations/004_paper_entry_window.sql), [`backend/migrations/005_single_open_position.sql`](./backend/migrations/005_single_open_position.sql), and [`backend/migrations/006_trailing_paper_exits.sql`](./backend/migrations/006_trailing_paper_exits.sql), in order, in its SQL editor before using accounts, the paper journal, evaluation panel, or automatic paper mode. Migration 003 adds the default-off user opt-in and automatic-trade provenance. Migration 004 enforces the weekday 9:30 AM–3:15 PM IST entry window. Migration 005 enforces one open position across the account. Migration 006 adds Target 1 activation and persisted trailing-stop state.
 
 ## Project guides
 
@@ -77,6 +77,7 @@ Market levels, indicators, paper trades, and backtests are educational decision-
 - EMA, RSI, MACD, ATR, VWAP, Bollinger Bands, relative volume, pivots, and prior-session levels.
 - Multi-timeframe trend checks, a conservative BUY/SELL/WAIT signal, stop and target levels, risk/reward, and risk-based paper position sizing.
 - Supabase PostgreSQL paper journal with per-user row-level security, personal risk settings, and opt-in automatic paper entries.
+- Full-position trailing paper exits: Target 1 activates a one-ATR trail (with a breakeven floor); the full quantity exits at Target 3 or the ratcheting stop.
 - Per-user daily paper allocation; share sizing and database trade creation enforce both per-trade risk and open-position notional limits. The allocation day is India-local; positions still open across a rollover continue to reserve notional.
 - Compact per-user BUY/SELL/WAIT observations deduplicated by completed five-minute bar and fixed strategy version. Subsequent provider bars resolve target/stop collisions conservatively; WAIT long/short diagnostics are reported separately and never enter journal P&L.
 - Responsive market dashboard and candlestick/volume/EMA charts.

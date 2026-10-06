@@ -28,7 +28,7 @@ Example: ₹100,000 reference capital at 0.5% risk gives a ₹500 risk budget pe
 ## Paper journal and performance
 
 - Accepting an enabled setup records a personal paper position in Supabase.
-- The app checks completed provider bars against stops/targets during authenticated watchlist scans while the app is active. Bar-only fills are assumptions; same-bar stop/target collisions resolve as stops, and a gap through stop uses a worse assumed open price.
+- The app checks completed provider bars during authenticated watchlist scans while the app is active. New trades keep the full quantity at Target 1, then trail the stop one ATR behind the most favorable completed-bar price, with a breakeven floor and no stop loosening; the whole position exits at Target 3 or the trailing stop. Bar-only fills are assumptions; same-bar stop/target collisions resolve as stops, and a gap through stop uses a worse assumed open price.
 - With automatic paper mode enabled in Settings, a technically valid BUY/SELL candidate can be journaled without waiting for 30 historical examples, but only during the weekday entry window and only when there is no open position anywhere in the account. After scanning the watchlist, it chooses the candidate with the highest opportunity score. Its historical frequency remains unavailable until the sample threshold is met; it is not presented as an ML confidence score. Automatic entries are idempotent per symbol/bar/strategy. The database rechecks opt-in, time window, risk, allocation, and the single-position rule.
 - Manual close remains available in the journal.
 - Closed paper trades show simulated P&L, win rate, and profit factor. Brokerage, taxes, slippage, order fills, liquidity, and market impact may not be fully represented.
@@ -49,7 +49,7 @@ The Backtest page simulates a fixed EMA/VWAP strategy against the provider's ava
 - Supabase Auth stores registered accounts. App data uses shared `paper_trades`, `user_settings`, and `signal_observations` tables with `user_id` and row-level security.
 - A signed-in user can read/write only that user's journal, settings, and evaluation records.
 - There is no app-provided admin directory or login-location collection.
-- Apply migrations in order: `backend/migrations/001_personal_data.sql`, `backend/migrations/002_allocation_and_evaluation.sql`, `backend/migrations/003_automatic_paper_trading.sql`, `backend/migrations/004_paper_entry_window.sql`, then `backend/migrations/005_single_open_position.sql`.
+- Apply migrations in order: `backend/migrations/001_personal_data.sql`, `backend/migrations/002_allocation_and_evaluation.sql`, `backend/migrations/003_automatic_paper_trading.sql`, `backend/migrations/004_paper_entry_window.sql`, `backend/migrations/005_single_open_position.sql`, then `backend/migrations/006_trailing_paper_exits.sql`.
 - Only a Supabase public anon/publishable key is used by the app. Never put a service-role/secret key in frontend or backend app configuration.
 
 ## Suggested way to use it

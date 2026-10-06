@@ -238,7 +238,7 @@ def test_open_paper_trade_closes_at_stop_on_ambiguous_bar(monkeypatch):
 
     async def fake_rest(method, resource, user, *, query=None, payload=None, prefer=None):
         updates.append((method, resource, query, payload, prefer))
-        return None
+        return [{"id": 10}] if method == "PATCH" else None
 
     monkeypatch.setattr(main, "rest_request", fake_rest)
     user = AuthenticatedUser(id="11111111-1111-4111-8111-111111111111", access_token="user-token")
@@ -258,11 +258,74 @@ def test_open_paper_trade_closes_at_stop_on_ambiguous_bar(monkeypatch):
 
     assert len(updates) == 1
     assert updates[0][0:3] == (
-        "PATCH", "paper_trades", {"id": "eq.10", "status": "eq.open", "select": "*"},
+        "PATCH", "paper_trades",
+        {
+            "id": "eq.10", "status": "eq.open", "stop_loss": "eq.95",
+            "last_exit_bar_at": "is.null", "select": "*",
+        },
     )
     assert updates[0][3]["status"] == "stop"
     assert updates[0][3]["exit_price"] == 95
     assert updates[0][3]["pnl"] == -10
+
+
+def test_paper_trade_activates_and_ratchets_full_position_trailing_stop(monkeypatch):
+    from app.auth import AuthenticatedUser
+    from app import main
+
+    index = pd.date_range(
+        end=datetime.now(timezone.utc) - timedelta(minutes=5),
+        periods=17,
+        freq="5min",
+    )
+    frame = pd.DataFrame({
+        "Open": 100.0,
+        "High": 100.2,
+        "Low": 99.8,
+        "Close": 100.0,
+        "Volume": 1000,
+    }, index=index)
+    frame.loc[index[-3], ["Open", "High", "Low", "Close"]] = [100.8, 101.2, 100.4, 101.0]
+    frame.loc[index[-2], ["Open", "High", "Low", "Close"]] = [101.2, 101.8, 101.1, 101.6]
+    frame.loc[index[-1], ["Open", "High", "Low", "Close"]] = [101.4, 101.5, 101.0, 101.2]
+    trade = {
+        "id": 11,
+        "symbol": "RELIANCE.NS",
+        "direction": "BUY",
+        "entry": 100.0,
+        "stop_loss": 99.0,
+        "target_one": 101.0,
+        "target": 102.0,
+        "trailing_active": False,
+        "trail_extreme": None,
+        "quantity": 5,
+        "created_at": (index[0] - timedelta(minutes=5)).isoformat(),
+    }
+    updates = []
+
+    async def fake_rest(method, resource, user, *, query=None, payload=None, prefer=None):
+        updates.append((query, payload))
+        if "status" in payload:
+            return [{**trade, **payload}]
+        trade.update(payload)
+        return [dict(trade)]
+
+    monkeypatch.setattr(main, "rest_request", fake_rest)
+    user = AuthenticatedUser(id="11111111-1111-4111-8111-111111111111", access_token="user-token")
+    open_trades = [trade]
+    asyncio.run(main._auto_close_paper_trades(user, "RELIANCE.NS", frame, open_trades))
+
+    trail_updates = [payload for _, payload in updates if "trailing_active" in payload]
+    assert len(trail_updates) == 2
+    assert trail_updates[0]["trailing_active"] is True
+    assert trail_updates[0]["stop_loss"] >= trade["entry"]
+    assert trail_updates[1]["stop_loss"] > trail_updates[0]["stop_loss"]
+    assert trail_updates[1]["trail_extreme"] > trail_updates[0]["trail_extreme"]
+    close_payload = updates[-1][1]
+    assert close_payload["status"] == "stop"
+    assert close_payload["exit_price"] == trail_updates[1]["stop_loss"]
+    assert close_payload["pnl"] == (close_payload["exit_price"] - trade["entry"]) * trade["quantity"]
+    assert open_trades == []
 
 
 def test_supabase_auth_validates_bearer_with_auth_service(monkeypatch):
@@ -501,7 +564,7 @@ def test_automatic_paper_entry_is_marked_and_skips_any_open_position(monkeypatch
         indicators={}, timeframe_trend={},
         signal=Signal(
             direction="BUY", enabled=True, reason="Test candidate",
-            stop_loss=entry - 1, targets=[entry + 1, entry + 1.5],
+            stop_loss=entry - 1, targets=[entry + 1, entry + 1.5, entry + 2],
             quantity=2,
         ),
         data=DataStatus(
@@ -522,6 +585,8 @@ def test_automatic_paper_entry_is_marked_and_skips_any_open_position(monkeypatch
     assert repeated is None
     assert len(inserted) == 1
     assert inserted[0]["is_automatic"] is True
+    assert inserted[0]["target_one"] == entry + 1
+    assert inserted[0]["target"] == entry + 2
     assert inserted[0]["strategy_version"] == STRATEGY_VERSION
     assert len(opened) == 1
 
@@ -542,7 +607,7 @@ def test_automatic_entry_skips_existing_position_in_another_symbol(monkeypatch):
         opportunity_score=50, indicators={}, timeframe_trend={},
         signal=Signal(
             direction="BUY", enabled=True, reason="Candidate",
-            stop_loss=entry - 1, targets=[entry + 1, entry + 1.5], quantity=2,
+            stop_loss=entry - 1, targets=[entry + 1, entry + 1.5, entry + 2], quantity=2,
         ),
         data=DataStatus(
             source="test", observed_at=frame.index[-1].to_pydatetime(),

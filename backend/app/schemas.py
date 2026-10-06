@@ -68,6 +68,7 @@ class PaperTradeCreate(BaseModel):
     entry: float = Field(gt=0)
     stop_loss: float = Field(gt=0)
     target: float = Field(gt=0)
+    target_one: float | None = Field(default=None, gt=0)
     quantity: int = Field(gt=0)
     signal_reason: str = Field(min_length=1, max_length=500)
 
@@ -84,6 +85,10 @@ class PaperTrade(BaseModel):
     entry: float
     stop_loss: float
     target: float
+    target_one: float | None = None
+    trailing_active: bool = False
+    trail_extreme: float | None = None
+    last_exit_bar_at: datetime | None = None
     quantity: int
     signal_reason: str
     status: str

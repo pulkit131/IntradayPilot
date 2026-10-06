@@ -58,6 +58,10 @@ export type PaperTrade = {
   entry: number
   stop_loss: number
   target: number
+  target_one: number | null
+  trailing_active: boolean
+  trail_extreme: number | null
+  last_exit_bar_at: string | null
   quantity: number
   signal_reason: string
   status: string

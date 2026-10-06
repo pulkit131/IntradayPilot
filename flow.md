@@ -27,7 +27,7 @@ On each `App.refresh`:
 - For each watchlist symbol, `fetch_history` obtains provider OHLCV data. `analyze` in `backend/app/services/analysis.py` checks completed/fresh bars, indicators, market hours, multi-timeframe trend, historical examples, and risk sizing. It returns a BUY/SELL/WAIT opportunity.
 - `make_observation` in `backend/app/services/evaluation.py` builds compact BUY/SELL/WAIT context for the latest completed bar.
 - `_record_and_resolve_observations` in `backend/app/main.py` loads pending rows for that symbol, calls `resolve_row` with subsequent provider bars, updates resolved outcomes, and upserts the current observation. The unique key prevents duplicates on repeat refreshes.
-- `_auto_close_paper_trades` checks subsequent completed bars against open paper trade stops/targets and updates the trade journal when a level is reached. Stop takes precedence on a same-bar collision.
+- `_auto_close_paper_trades` checks subsequent completed five-minute bars against open paper positions, persisting the last processed bar to avoid replaying older prices after a stop has ratcheted. New trades keep the full quantity through Target 1, then trail the stop by one ATR from the best completed-bar extreme, never loosening it and never letting it fall below breakeven. The full position exits at Target 3 or the trailing stop. Stops take precedence on a same-bar collision; trail updates use compare-and-set fields to avoid overwriting a newer state.
 - When `user_settings.auto_paper_enabled` is true, `analyze` leaves technically eligible BUY/SELL candidates available even below the historical 30-example frequency threshold (with probability still null). After scanning the entire watchlist, `opportunities` selects the candidate with the highest opportunity score and submits at most one simulated journal row with signal-bar and strategy provenance, provided the account is flat. Sizing uses the available allocation, capped by per-trade risk. The database trigger rechecks opt-in, risk, total open notional, entry hours, and the account-wide single-position limit; a unique key prevents repeated entries for the same symbol/bar/strategy.
 - `GET /api/evaluation` calls `evaluation_metrics` to summarize the signed-in user's observations. WAIT long and short diagnostics remain separate from BUY/SELL call results and journal P&L.
 - Refresh also loads `GET /api/trades`, `GET /api/performance`, `GET /api/settings`, and `GET /api/universe` for journal, totals, risk limits, and symbols.
@@ -50,7 +50,7 @@ Reference capital × risk percentage gives the per-trade rupee risk budget. Dail
 
 - The user accepts an enabled setup. `acceptTrade` calls `api.openTrade`, which posts to `POST /api/trades`.
 - `create_trade` validates direction/levels, risk, and allocation, then inserts the user-owned row into `paper_trades`.
-- Subsequent authenticated watchlist scans may close it at the first stop/target cross using a conservative assumed bar-based price. A stop/target collision counts as stop; a gap through stop uses the worse open price.
+- Subsequent authenticated watchlist scans keep the full quantity open at Target 1, activate a one-ATR stop trail, and close at Target 3 or the trailing stop. Trail levels ratchet only in the profitable direction. Legacy rows without Target 1 retain their existing single-target behavior. A stop/target collision counts as stop; a gap through stop uses the worse open price.
 - A trade can also be closed manually through the journal. `PATCH /api/trades/{trade_id}` calculates P&L and records the exit. These are simulated records only; there is no broker connection/order.
 - `GET /api/performance` summarizes closed rows. WAIT diagnostics and signal outcomes do not enter this personal journal.
 
@@ -65,5 +65,6 @@ Reference capital × risk percentage gives the per-trade rupee risk budget. Dail
 - Migration 003 adds default-off `auto_paper_enabled`, journal provenance/idempotency fields, and database guards for automatic entries.
 - Migration 004 adds the weekday 09:30–15:15 IST entry-window check to the database trade trigger.
 - Migration 005 adds the account-wide one-open-position check to the database trade trigger.
+- Migration 006 adds staged target levels and persistent trailing-stop state, and prevents an active trail from moving backward.
 - Supabase Auth owns the account identities. App tables are shared tables keyed by `user_id`, not a separate physical table per account.
 - No market-bar archive, login-location field, service-role key, or shared public signal write endpoint is used.

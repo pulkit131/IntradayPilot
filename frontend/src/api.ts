@@ -78,7 +78,7 @@ export const api = {
   trades: () => get<PaperTrade[]>('/api/trades'),
   performance: () => get<Performance>('/api/performance'),
   evaluation: () => get<PaperEvaluation>('/api/evaluation'),
-  openTrade: async (trade: Pick<PaperTrade, 'symbol' | 'direction' | 'entry' | 'stop_loss' | 'target' | 'quantity' | 'signal_reason'>) => {
+  openTrade: async (trade: Pick<PaperTrade, 'symbol' | 'direction' | 'entry' | 'stop_loss' | 'target' | 'target_one' | 'quantity' | 'signal_reason'>) => {
     const response = await request('/api/trades', {
       method: 'POST',
       body: JSON.stringify(trade),
