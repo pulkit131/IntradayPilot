@@ -183,6 +183,7 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
         },
     )
     rows: list[Opportunity] = []
+    automatic_candidates: list[tuple[Opportunity, pd.DataFrame]] = []
     for symbol, company in UNIVERSE:
         try:
             frame = fetch_history(symbol)
@@ -201,16 +202,8 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
                 frame.index + pd.Timedelta(minutes=5) <= pd.Timestamp.now(tz="UTC")
             ]
             await _auto_close_paper_trades(user, symbol, completed, open_trades)
-            if settings.auto_paper_enabled and item.signal.enabled:
-                created_trade = await _create_automatic_paper_trade(user, item, completed, open_trades)
-                if created_trade:
-                    reserved = float(created_trade["entry"]) * int(created_trade["quantity"])
-                    settings = settings.model_copy(update={
-                        "daily_allocation_used_inr": settings.daily_allocation_used_inr + reserved,
-                        "daily_allocation_remaining_inr": max(
-                            0, settings.daily_allocation_remaining_inr - reserved,
-                        ),
-                    })
+            if settings.auto_paper_enabled and item.signal.enabled and item.signal.direction != "WAIT":
+                automatic_candidates.append((item, completed))
             observation = make_observation(symbol, item, completed)
             if observation:
                 await _record_and_resolve_observations(user, symbol, completed, observation)
@@ -226,7 +219,17 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
                       "quality": "unavailable", "message": "Data unavailable — signal disabled."},
             ))
     rows.sort(key=lambda item: (item.data.quality == "good", item.opportunity_score or 0), reverse=True)
+    selected_candidate = _select_automatic_candidate(automatic_candidates)
+    if settings.auto_paper_enabled and not open_trades and selected_candidate:
+        selected, selected_frame = selected_candidate
+        await _create_automatic_paper_trade(user, selected, selected_frame, open_trades)
     return OpportunitiesResponse(opportunities=rows, updated_at=datetime.now(timezone.utc))
+
+
+def _select_automatic_candidate(
+    candidates: list[tuple[Opportunity, pd.DataFrame]],
+) -> tuple[Opportunity, pd.DataFrame] | None:
+    return max(candidates, key=lambda candidate: candidate[0].opportunity_score or 0, default=None)
 
 
 async def _create_automatic_paper_trade(
@@ -246,7 +249,7 @@ async def _create_automatic_paper_trade(
         or signal.quantity < 1
     ):
         return None
-    if any(row["symbol"] == opportunity.symbol for row in open_trades):
+    if open_trades:
         return None
 
     signal_bar_time = frame.index[-1].isoformat()
@@ -331,6 +334,7 @@ async def _auto_close_paper_trades(
                 },
                 prefer="return=minimal",
             )
+            open_trades.remove(trade)
             break
 
 
@@ -546,6 +550,11 @@ async def create_trade(
     ):
         raise HTTPException(status_code=422, detail="Entry, stop, and target levels do not match the trade direction.")
     settings = await _settings_with_allocation(user)
+    if settings.daily_allocation_used_inr > 0:
+        raise HTTPException(
+            status_code=409,
+            detail="Only one open paper position is allowed per account. Close the current position before opening another.",
+        )
     quantity, _ = calculate_position_size(
         settings.paper_capital_inr, settings.paper_risk_percent,
         payload.entry, payload.stop_loss, settings.daily_allocation_remaining_inr,

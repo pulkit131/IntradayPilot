@@ -474,7 +474,7 @@ def test_fresh_opportunity_score_stays_within_documented_scale(monkeypatch):
     assert result.data.quality == "good"
 
 
-def test_automatic_paper_entry_is_marked_idempotently_and_skips_open_symbol(monkeypatch):
+def test_automatic_paper_entry_is_marked_and_skips_any_open_position(monkeypatch):
     from app.auth import AuthenticatedUser
     from app.main import _create_automatic_paper_trade
     from app.schemas import DataStatus, Opportunity, Signal
@@ -524,6 +524,65 @@ def test_automatic_paper_entry_is_marked_idempotently_and_skips_open_symbol(monk
     assert inserted[0]["is_automatic"] is True
     assert inserted[0]["strategy_version"] == STRATEGY_VERSION
     assert len(opened) == 1
+
+
+def test_automatic_entry_skips_existing_position_in_another_symbol(monkeypatch):
+    from app.auth import AuthenticatedUser
+    from app.main import _create_automatic_paper_trade
+    from app.schemas import DataStatus, Opportunity, Signal
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("Should not insert while any account position is open.")
+
+    monkeypatch.setattr("app.main.rest_request", fail_if_called)
+    frame = sample_bars()
+    entry = float(frame["Close"].iloc[-1])
+    opportunity = Opportunity(
+        symbol="TEST.NS", company="Test", price=entry, change_percent=0,
+        opportunity_score=50, indicators={}, timeframe_trend={},
+        signal=Signal(
+            direction="BUY", enabled=True, reason="Candidate",
+            stop_loss=entry - 1, targets=[entry + 1, entry + 1.5], quantity=2,
+        ),
+        data=DataStatus(
+            source="test", observed_at=frame.index[-1].to_pydatetime(),
+            freshness_minutes=0, quality="good", message="Fresh",
+        ),
+    )
+    user = AuthenticatedUser(
+        id="11111111-1111-4111-8111-111111111111",
+        access_token="test-user-token",
+    )
+    opened = [{"id": 1, "symbol": "OTHER.NS", "status": "open"}]
+
+    created = asyncio.run(_create_automatic_paper_trade(user, opportunity, frame, opened))
+
+    assert created is None
+
+
+def test_auto_selection_picks_highest_scored_candidate():
+    from app.main import _select_automatic_candidate
+    from app.schemas import DataStatus, Opportunity, Signal
+
+    def candidate(symbol: str, score: int) -> tuple[Opportunity, pd.DataFrame]:
+        return (
+            Opportunity(
+                symbol=symbol, company=symbol, price=100, change_percent=0,
+                opportunity_score=score, indicators={}, timeframe_trend={},
+                signal=Signal(direction="BUY", enabled=True, reason="Candidate"),
+                data=DataStatus(
+                    source="test", observed_at=None, freshness_minutes=0,
+                    quality="good", message="Fresh",
+                ),
+            ),
+            sample_bars(),
+        )
+
+    lower = candidate("LOW.NS", 45)
+    higher = candidate("HIGH.NS", 83)
+
+    assert _select_automatic_candidate([lower, higher]) is higher
+    assert _select_automatic_candidate([]) is None
 
 
 def test_backtest_runs_fixed_rule_with_explicit_provider_bars(monkeypatch):
@@ -672,12 +731,13 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             assert response.status_code == 201
             trade_id = response.json()["id"]
             assert (await client.get("/api/settings")).json()["daily_allocation_remaining_inr"] == 0
-            allocation_violation = await client.post("/api/trades", json={
-                "symbol": "RELIANCE.NS", "direction": "BUY", "entry": 100,
+            single_position_violation = await client.post("/api/trades", json={
+                "symbol": "TCS.NS", "direction": "BUY", "entry": 100,
                 "stop_loss": 95, "target": 107.5, "quantity": 1,
-                "signal_reason": "Over allocation",
+                "signal_reason": "Second open position",
             })
-            assert allocation_violation.status_code == 422
+            assert single_position_violation.status_code == 409
+            assert "Only one open paper position" in single_position_violation.json()["detail"]
             invalid_close = await client.patch(f"/api/trades/{trade_id}", json={
                 "status": "target", "exit_price": 102,
             })
@@ -689,6 +749,12 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             assert closed.json()["status"] == "target"
             assert closed.json()["pnl"] == 75
             assert (await client.get("/api/performance")).json()["closed_trades"] == 1
+            next_position = await client.post("/api/trades", json={
+                "symbol": "TCS.NS", "direction": "BUY", "entry": 100,
+                "stop_loss": 95, "target": 107.5, "quantity": 1,
+                "signal_reason": "One position after prior close",
+            })
+            assert next_position.status_code == 201
             evaluation = (await client.get("/api/evaluation")).json()
             assert evaluation["strategy_version"] == "ema-vwap-rsi-v1"
             assert evaluation["wait_long"]["resolved_samples"] == 1
