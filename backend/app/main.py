@@ -619,10 +619,23 @@ def _trade_model(row: dict[str, Any]) -> PaperTrade:
 
 @app.get("/api/trades", response_model=list[PaperTrade])
 async def list_trades(user: AuthenticatedUser = Depends(require_user)) -> list[PaperTrade]:
-    rows = await rest_request(
-        "GET", "paper_trades", user,
-        query={"select": "*", "order": "created_at.desc", "limit": "200"},
-    )
+    page_size = 500
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = await rest_request(
+            "GET", "paper_trades", user,
+            query={
+                "select": "*",
+                "order": "created_at.desc,id.desc",
+                "limit": str(page_size),
+                "offset": str(offset),
+            },
+        )
+        rows.extend(page)
+        if len(page) < page_size:
+            break
+        offset += page_size
     return [_trade_model(row) for row in rows]
 
 

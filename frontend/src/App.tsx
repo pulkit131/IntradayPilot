@@ -302,7 +302,7 @@ function App() {
               <div className="panel"><div className="panel-heading"><div><h3>Paper journal</h3><p>Your decisions, tracked without risk</p></div><button className="text-button" onClick={() => setTab('Paper journal')}>View all <ArrowUpRight size={14}/></button></div>{trades.length ? <div className="journal-list">{trades.slice(0, 3).map(trade => <div className="journal-row" key={trade.id}><div className={`mini-direction ${trade.direction.toLowerCase()}`}>{trade.direction === 'BUY' ? <ArrowUpRight size={14}/> : <ArrowDownRight size={14}/>}</div><div className="journal-name"><b>{trade.symbol.replace('.NS', '')}</b><span>{trade.is_automatic ? 'AUTO · ' : ''}{trade.direction} · {trade.quantity} shares</span></div><div className="journal-result"><b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{trade.pnl == null ? 'Open' : money(trade.pnl, 0)}</b><span>{trade.status === 'open' ? <button className="close-trade" onClick={() => void closeTrade(trade)}>Close</button> : trade.status}</span></div></div>)}</div> : <div className="journal-empty"><span>No paper trades yet.</span><span>Accept an enabled signal or enable automatic paper mode in Settings.</span></div>}<div className="journal-footer"><span>Closed trades</span><b>{performance?.closed_trades ?? 0}</b><span>Win rate</span><b>{performance?.win_rate == null ? '—' : `${(performance.win_rate * 100).toFixed(0)}%`}</b><span>Net P&L</span><b className={(performance?.net_pnl ?? 0) >= 0 ? 'positive' : 'negative'}>{money(performance?.net_pnl, 0)}</b></div></div>
             </section>
             <footer className="disclaimer"><ShieldCheck size={14}/><span>Decision support only. Probabilities are historical frequencies, not guarantees. Paper stops/targets are checked on completed provider bars while this app is active; no broker execution or guaranteed fills.</span><button>Read risk disclosure <ExternalLink size={12}/></button></footer>
-          </> : tab === 'Paper journal' ? <JournalPage trades={trades} performance={performance} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Model health' ? <EvaluationPage evaluation={evaluation}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
+          </> : tab === 'Paper journal' ? <JournalPage trades={trades} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Model health' ? <EvaluationPage evaluation={evaluation}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
         </div>
       </main>
     </div>
@@ -322,8 +322,67 @@ function OpportunityRow({ item, rank, selected, onSelect, onAccept }: { item: Op
   </div>
 }
 
-function JournalPage({ trades, performance, onClose }: { trades: PaperTrade[]; performance: Performance | null; onClose: (trade: PaperTrade) => void }) {
-  return <><div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> PERSONAL PERFORMANCE</div><h1>Paper journal <span className="paper-pill"><ShieldCheck size={12}/> PAPER MODE</span></h1><p className="welcome-sub">A transparent record of your decisions. Separate from model outcomes.</p></div></div><div className="performance-cards"><Metric label="TOTAL PAPER TRADES" value={String(trades.length)} icon={<BookOpen size={16}/>} /><Metric label="WIN RATE" value={performance?.win_rate == null ? '—' : `${(performance.win_rate * 100).toFixed(1)}%`} icon={<TrendingUp size={16}/>} /><Metric label="NET P&L" value={money(performance?.net_pnl, 0)} icon={<Activity size={16}/>} /><Metric label="PROFIT FACTOR" value={performance?.profit_factor == null ? '—' : performance.profit_factor.toFixed(2)} icon={<FileChartColumnIncreasing size={16}/>} /></div><div className="panel journal-table-panel"><div className="panel-heading"><div><h3>Trade history</h3><p>{trades.length} recorded paper decisions</p></div><span className="journal-mode"><ShieldCheck size={13}/> Paper trading only</span></div>{trades.length ? <div className="trade-table"><div className="trade-table-head"><span>STOCK / DATE</span><span>DIRECTION</span><span>ENTRY / EXIT</span><span>QUANTITY</span><span>STATUS</span><span>NET P&L</span><span/></div>{trades.map(trade => <div className="trade-table-row" key={trade.id}><div><b>{trade.symbol.replace('.NS', '')}</b><span>{trade.is_automatic ? 'AUTO PAPER · ' : ''}{new Date(trade.created_at).toLocaleString('en-IN')}</span></div><span className={`row-signal ${trade.direction.toLowerCase()}`}>{trade.direction}</span><span>{money(trade.entry)} / {money(trade.exit_price)}</span><span>{trade.quantity}</span><span className={`trade-status ${trade.status}`}>{trade.status}{trade.trailing_active ?   <small>TRAILING · STOP {money(trade.stop_loss)} · T3 {money(trade.target)}</small> : trade.target_one != null ? <small>TRAILS AT T1 · {money(trade.target_one)} · T3 {money(trade.target)}</small> : null}</span><b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{money(trade.pnl, 0)}</b>{trade.status === 'open' && <button className="close-trade" onClick={() => onClose(trade)}>Close trade</button>}</div>)}</div> : <div className="journal-blank"><BookOpen size={23}/><b>Your journal starts with your first paper trade</b><span>Accept an enabled setup or enable automatic paper mode in Settings.</span></div>}</div><div className="disclaimer"><ShieldCheck size={14}/><span>Paper results exclude brokerage, slippage, taxes, and live execution effects.</span></div></>
+function JournalPage({ trades, onClose }: { trades: PaperTrade[]; onClose: (trade: PaperTrade) => void }) {
+  const [period, setPeriod] = useState<'today' | 'all'>('today')
+  const today = indiaDate(new Date())
+  const visibleTrades = period === 'today'
+    ? trades.filter(trade => indiaDate(new Date(trade.created_at)) === today)
+    : trades
+  const closedTrades = visibleTrades.filter(trade => trade.status !== 'open' && trade.pnl != null)
+  const pnlValues = closedTrades.flatMap(trade => trade.pnl == null ? [] : [trade.pnl])
+  const wins = pnlValues.filter(value => value > 0)
+  const losses = pnlValues.filter(value => value < 0)
+  const grossProfit = wins.reduce((total, value) => total + value, 0)
+  const grossLoss = Math.abs(losses.reduce((total, value) => total + value, 0))
+  const netPnl = pnlValues.reduce((total, value) => total + value, 0)
+  const winRate = pnlValues.length ? wins.length / pnlValues.length : null
+  const profitFactor = grossLoss ? grossProfit / grossLoss : null
+
+  return <>
+    <div className="page-subheader">
+      <div>
+        <div className="eyebrow"><span className="eyebrow-dot"/> PERSONAL PERFORMANCE</div>
+        <h1>Paper journal <span className="paper-pill"><ShieldCheck size={12}/> PAPER MODE</span></h1>
+        <p className="welcome-sub">A transparent record of your decisions. Separate from model outcomes.</p>
+      </div>
+    </div>
+    <div className="journal-period-row">
+      <div className="journal-period-switch" role="group" aria-label="Filter journal by date">
+        <button type="button" aria-pressed={period === 'today'} className={period === 'today' ? 'active' : ''} onClick={() => setPeriod('today')}>Today</button>
+        <button type="button" aria-pressed={period === 'all'} className={period === 'all' ? 'active' : ''} onClick={() => setPeriod('all')}>All time</button>
+      </div>
+      <span>{period === 'today' ? 'Current day · India time (IST)' : 'All recorded paper trades'}</span>
+    </div>
+    <div className="performance-cards">
+      <Metric label="PAPER TRADES" value={String(visibleTrades.length)} icon={<BookOpen size={16}/>} />
+      <Metric label="WIN RATE" value={winRate == null ? '—' : `${(winRate * 100).toFixed(1)}%`} icon={<TrendingUp size={16}/>} />
+      <Metric label="NET P&L" value={money(netPnl, 0)} icon={<Activity size={16}/>} />
+      <Metric label="PROFIT FACTOR" value={profitFactor == null ? '—' : profitFactor.toFixed(2)} icon={<FileChartColumnIncreasing size={16}/>} />
+    </div>
+    <div className="panel journal-table-panel">
+      <div className="panel-heading">
+        <div><h3>Trade history</h3><p>{visibleTrades.length} {period === 'today' ? 'trades for today' : 'recorded paper decisions'}</p></div>
+        <span className="journal-mode"><ShieldCheck size={13}/> Paper trading only</span>
+      </div>
+      {visibleTrades.length ? <div className="trade-table">
+        <div className="trade-table-head"><span>STOCK / DATE</span><span>DIRECTION</span><span>ENTRY / EXIT</span><span>QUANTITY</span><span>STATUS</span><span>NET P&L</span><span/></div>
+        {visibleTrades.map(trade => <div className="trade-table-row" key={trade.id}>
+          <div><b>{trade.symbol.replace('.NS', '')}</b><span>{trade.is_automatic ? 'AUTO PAPER · ' : ''}{new Date(trade.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>
+          <span className={`row-signal ${trade.direction.toLowerCase()}`}>{trade.direction}</span>
+          <span>{money(trade.entry)} / {money(trade.exit_price)}</span>
+          <span>{trade.quantity}</span>
+          <span className={`trade-status ${trade.status}`}>{trade.status}{trade.trailing_active ? <small>TRAILING · STOP {money(trade.stop_loss)} · T3 {money(trade.target)}</small> : trade.target_one != null ? <small>TRAILS AT T1 · {money(trade.target_one)} · T3 {money(trade.target)}</small> : null}</span>
+          <b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{money(trade.pnl, 0)}</b>
+          {trade.status === 'open' && <button className="close-trade" onClick={() => onClose(trade)}>Close trade</button>}
+        </div>)}
+      </div> : <div className="journal-blank">
+        <BookOpen size={23}/>
+        <b>{period === 'today' ? 'No paper trades today' : 'Your journal starts with your first paper trade'}</b>
+        <span>{period === 'today' ? 'Choose All time to see earlier trades.' : 'Accept an enabled setup or enable automatic paper mode in Settings.'}</span>
+      </div>}
+    </div>
+    <div className="disclaimer"><ShieldCheck size={14}/><span>Paper results exclude brokerage, slippage, taxes, and live execution effects.</span></div>
+  </>
 }
 
 function Metric({ label, value, icon }: { label: string; value: string; icon: ReactNode }) {

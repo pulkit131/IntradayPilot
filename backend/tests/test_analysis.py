@@ -708,7 +708,10 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
                     return [row for row in user_rows if str(row["id"]) == query["id"][3:]][:1]
                 if query.get("select") == "status,pnl":
                     return [{"status": row["status"], "pnl": row["pnl"]} for row in user_rows]
-                return user_rows[-200:][::-1]
+                ordered = user_rows[::-1]
+                offset = int(query.get("offset", "0"))
+                limit = int(query.get("limit", "500"))
+                return ordered[offset:offset + limit]
             if method == "POST":
                 row = {
                     **payload, "id": len(rows) + 1, "user_id": user.id,

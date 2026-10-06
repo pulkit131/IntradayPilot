@@ -119,7 +119,10 @@
 .app-shell[data-theme='dark'] textarea{background:#141925;border-color:#374153;color:#e1e5ef}
 .app-shell[data-theme='dark'] .refresh-button,
 .app-shell[data-theme='dark'] .search-button,
-.app-shell[data-theme='dark'] .roadmap-tag{background:#202634;border-color:#343c4d;color:#d3d8e4}
+.app-shell[data-theme='dark'] .roadmap-tag,
+.app-shell[data-theme='dark'] .journal-period-switch{background:#202634;border-color:#343c4d;color:#d3d8e4}
+.app-shell[data-theme='dark'] .journal-period-switch button{color:#a4adbd}
+.app-shell[data-theme='dark'] .journal-period-switch button.active{background:#343b50;color:#c0c7ff;box-shadow:none}
 .app-shell[data-theme='dark'] .risk-divider,
 .app-shell[data-theme='dark'] .profile-row{border-color:#343c4d}
 .app-shell[data-theme='dark'] .theme-toggle{width:30px;height:30px;border-radius:6px;color:#e9cc79}
