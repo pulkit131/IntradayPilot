@@ -21,13 +21,15 @@ Settings store four private, per-user values:
 - **Daily paper allocation:** maximum notional reserved by currently open paper positions.
 - **Automatic paper mode:** optional, default-off switch that enters eligible paper setups into the journal during active app scans. It uses the same sizing and budget controls; no real orders are placed.
 
+All new manual and automatic paper positions are restricted to weekdays from **9:30 AM IST inclusive to 3:15 PM IST exclusive**. This is an entry-only limit: open positions can still be checked and closed on later scans outside those hours.
+
 Example: ₹100,000 reference capital at 0.5% risk gives a ₹500 risk budget per trade. With a ₹5 entry-to-stop distance, risk permits up to 100 shares; a ₹20,000 daily allocation may reduce this further according to entry notional. The amount is a paper limit, not money deposited or invested. Open paper positions reserve allocation until closed, including after the India-local trading day changes.
 
 ## Paper journal and performance
 
 - Accepting an enabled setup records a personal paper position in Supabase.
 - The app checks completed provider bars against stops/targets during authenticated watchlist scans while the app is active. Bar-only fills are assumptions; same-bar stop/target collisions resolve as stops, and a gap through stop uses a worse assumed open price.
-- With automatic paper mode enabled in Settings, a technically valid BUY/SELL candidate can be journaled without waiting for 30 historical examples. Its historical frequency remains unavailable until the sample threshold is met; it is not presented as an ML confidence score. Automatic entries are idempotent per symbol/bar/strategy and limited to one open paper trade per stock. The database rechecks opt-in, risk, and allocation.
+- With automatic paper mode enabled in Settings, a technically valid BUY/SELL candidate can be journaled without waiting for 30 historical examples, but only during the weekday entry window. Its historical frequency remains unavailable until the sample threshold is met; it is not presented as an ML confidence score. Automatic entries are idempotent per symbol/bar/strategy and limited to one open paper trade per stock. The database rechecks opt-in, time window, risk, and allocation.
 - Manual close remains available in the journal.
 - Closed paper trades show simulated P&L, win rate, and profit factor. Brokerage, taxes, slippage, order fills, liquidity, and market impact may not be fully represented.
 - No broker order is transmitted.
@@ -47,7 +49,7 @@ The Backtest page simulates a fixed EMA/VWAP strategy against the provider's ava
 - Supabase Auth stores registered accounts. App data uses shared `paper_trades`, `user_settings`, and `signal_observations` tables with `user_id` and row-level security.
 - A signed-in user can read/write only that user's journal, settings, and evaluation records.
 - There is no app-provided admin directory or login-location collection.
-- Apply migrations in order: `backend/migrations/001_personal_data.sql`, `backend/migrations/002_allocation_and_evaluation.sql`, then `backend/migrations/003_automatic_paper_trading.sql`.
+- Apply migrations in order: `backend/migrations/001_personal_data.sql`, `backend/migrations/002_allocation_and_evaluation.sql`, `backend/migrations/003_automatic_paper_trading.sql`, then `backend/migrations/004_paper_entry_window.sql`.
 - Only a Supabase public anon/publishable key is used by the app. Never put a service-role/secret key in frontend or backend app configuration.
 
 ## Suggested way to use it

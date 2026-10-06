@@ -32,6 +32,8 @@ On each `App.refresh`:
 - `GET /api/evaluation` calls `evaluation_metrics` to summarize the signed-in user's observations. WAIT long and short diagnostics remain separate from BUY/SELL call results and journal P&L.
 - Refresh also loads `GET /api/trades`, `GET /api/performance`, `GET /api/settings`, and `GET /api/universe` for journal, totals, risk limits, and symbols.
 
+New manual and automatic entries are permitted only from 9:30 AM inclusive until 3:15 PM exclusive, Monday through Friday, using Asia/Kolkata time. `analyze` disables new signals outside that window, `create_trade` rejects manual API inserts outside it, and migration 004 repeats the time check in the database trigger. This entry window does not stop later paper exit checks.
+
 Scans, automatic paper entries, evaluation resolution, and simulated paper exits happen only when the authenticated app refresh runs and the provider supplies usable bars. Automatic mode is off by default, can be enabled in Settings, and sends no broker orders. There is no scheduled worker or Vercel cron.
 
 ## Settings and sizing
@@ -61,5 +63,6 @@ Reference capital × risk percentage gives the per-trade rupee risk budget. Dail
 - Migration 001 creates `paper_trades` and `user_settings`, including user-scoped RLS.
 - Migration 002 adds daily allocation, its budget trigger, and `signal_observations` with RLS and a deduplication key.
 - Migration 003 adds default-off `auto_paper_enabled`, journal provenance/idempotency fields, and database guards for automatic entries.
+- Migration 004 adds the weekday 09:30–15:15 IST entry-window check to the database trade trigger.
 - Supabase Auth owns the account identities. App tables are shared tables keyed by `user_id`, not a separate physical table per account.
 - No market-bar archive, login-location field, service-role key, or shared public signal write endpoint is used.

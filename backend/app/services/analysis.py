@@ -13,13 +13,15 @@ from app.services.risk import calculate_position_size
 MINIMUM_BARS = 210
 MINIMUM_SAMPLES = 30
 BAR_INTERVAL_MINUTES = 5
+ENTRY_WINDOW_START = (9, 30)
+ENTRY_WINDOW_END = (15, 15)
 
 
-def market_is_open(now: datetime | None = None) -> bool:
+def entry_window_is_open(now: datetime | None = None) -> bool:
     india_now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
     return india_now.weekday() < 5 and (
-        (india_now.hour, india_now.minute) >= (9, 15)
-        and (india_now.hour, india_now.minute) < (15, 30)
+        (india_now.hour, india_now.minute) >= ENTRY_WINDOW_START
+        and (india_now.hour, india_now.minute) < ENTRY_WINDOW_END
     )
 
 
@@ -138,10 +140,10 @@ def analyze(
     data = data_status(enriched.index[-1].to_pydatetime(), len(enriched))
     indicators = latest_indicators(enriched)
     required = ("ema20", "ema50", "rsi", "atr", "vwap")
-    if data.quality != "good" or not market_is_open(now) or any(indicators[key] is None for key in required):
+    if data.quality != "good" or not entry_window_is_open(now) or any(indicators[key] is None for key in required):
         reason = data.message if data.quality != "good" else "Indicators unavailable; signal disabled."
-        if data.quality == "good" and not market_is_open(now):
-            reason = "Outside NSE regular market hours; new intraday signals are disabled."
+        if data.quality == "good" and not entry_window_is_open(now):
+            reason = "Outside the 9:30 AM–3:15 PM IST paper-entry window; new entries are disabled."
         elif data.quality == "good" and any(indicators[key] is None for key in required):
             reason = "Indicators unavailable; signal disabled."
         signal = Signal(direction="WAIT", enabled=False, reason=reason)

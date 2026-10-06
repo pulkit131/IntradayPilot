@@ -6,7 +6,7 @@ import pandas as pd
 from pandas.testing import assert_frame_equal
 
 from app.indicators.technical import add_indicators
-from app.services.analysis import analyze, market_is_open
+from app.services.analysis import analyze, entry_window_is_open
 from app.services.risk import calculate_position_size
 from app.services.evaluation import evaluation_metrics, make_observation, resolve_row
 
@@ -43,8 +43,11 @@ def test_indicator_features_do_not_change_when_future_bars_are_added():
 
 
 def test_session_guard_uses_nse_local_market_hours():
-    assert market_is_open(datetime(2026, 9, 30, 4, 15, tzinfo=timezone.utc))
-    assert not market_is_open(datetime(2026, 9, 30, 10, 0, tzinfo=timezone.utc))
+    assert not entry_window_is_open(datetime(2026, 10, 5, 3, 59, tzinfo=timezone.utc))
+    assert entry_window_is_open(datetime(2026, 10, 5, 4, 0, tzinfo=timezone.utc))
+    assert entry_window_is_open(datetime(2026, 10, 5, 9, 44, 59, tzinfo=timezone.utc))
+    assert not entry_window_is_open(datetime(2026, 10, 5, 9, 45, tzinfo=timezone.utc))
+    assert not entry_window_is_open(datetime(2026, 10, 4, 4, 30, tzinfo=timezone.utc))
 
 
 def test_position_size_respects_configured_risk_budget():
@@ -451,7 +454,7 @@ def test_opted_in_auto_mode_can_use_directional_candidate_below_sample_threshold
     monkeypatch.setattr(analysis, "timeframe_trends", lambda frame: {
         "5m": "Bullish", "15m": "Bullish", "30m": "Bullish", "1h": "Bullish", "1d": "Bullish",
     })
-    monkeypatch.setattr(analysis, "market_is_open", lambda now=None: True)
+    monkeypatch.setattr(analysis, "entry_window_is_open", lambda now=None: True)
     monkeypatch.setattr(analysis, "_historical_probability", lambda frame, direction: (None, 7))
 
     result = analyze("TEST.NS", "Test", sample_bars(), allow_low_sample_candidate=True)
@@ -464,7 +467,7 @@ def test_opted_in_auto_mode_can_use_directional_candidate_below_sample_threshold
 
 
 def test_fresh_opportunity_score_stays_within_documented_scale(monkeypatch):
-    monkeypatch.setattr("app.services.analysis.market_is_open", lambda now=None: True)
+    monkeypatch.setattr("app.services.analysis.entry_window_is_open", lambda now=None: True)
     result = analyze("TEST.NS", "Test", sample_bars())
     assert result.opportunity_score is not None
     assert 0 <= result.opportunity_score <= 100
@@ -604,6 +607,8 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
     from app import main
 
     monkeypatch.setattr(main, "rest_request", fake_rest)
+    entry_window = {"open": True}
+    monkeypatch.setattr(main, "entry_window_is_open", lambda: entry_window["open"])
     app.dependency_overrides[require_user] = lambda: AuthenticatedUser(
         id=current_user["id"], access_token="test-user-token"
     )
@@ -641,6 +646,15 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
                 "signal_reason": "Over risk",
             })
             assert risk_violation.status_code == 422
+            entry_window["open"] = False
+            outside_window = await client.post("/api/trades", json={
+                "symbol": "RELIANCE.NS", "direction": "BUY", "entry": 100,
+                "stop_loss": 95, "target": 107.5, "quantity": 1,
+                "signal_reason": "Outside entry window",
+            })
+            assert outside_window.status_code == 422
+            assert "9:30 AM and 3:15 PM IST" in outside_window.json()["detail"]
+            entry_window["open"] = True
             await client.put("/api/settings", json={
                 "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
                 "daily_allocation_inr": 1_000,

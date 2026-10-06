@@ -14,7 +14,7 @@ from app.schemas import (
     BacktestRequest, DataStatus, MarketIndex, Opportunity, OpportunitiesResponse, Overview,
     PaperTrade, PaperTradeCreate, PaperTradeUpdate, UserSettings, UserSettingsUpdate,
 )
-from app.services.analysis import analyze, data_status, timeframe_trends
+from app.services.analysis import analyze, data_status, entry_window_is_open, timeframe_trends
 from app.services.evaluation import (
     STRATEGY_VERSION, evaluation_metrics, make_observation, resolve_row,
 )
@@ -536,6 +536,11 @@ async def create_trade(
     payload: PaperTradeCreate,
     user: AuthenticatedUser = Depends(require_user),
 ) -> PaperTrade:
+    if not entry_window_is_open():
+        raise HTTPException(
+            status_code=422,
+            detail="New paper trades can only be opened between 9:30 AM and 3:15 PM IST on weekdays.",
+        )
     if (payload.direction == "BUY" and not payload.stop_loss < payload.entry < payload.target) or (
         payload.direction == "SELL" and not payload.target < payload.entry < payload.stop_loss
     ):

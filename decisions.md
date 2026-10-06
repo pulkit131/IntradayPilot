@@ -52,6 +52,14 @@ This is a record of meaningful product and engineering choices made while buildi
 | Use the existing authenticated 60-second watchlist scan and bar-based exit monitor; do not add a public endpoint, service-role key, cron, or broker integration. | This reuses current user-scoped data access and explicitly limits operation to when the signed-in app is active. |
 | Label automatic rows in the private journal and retain rule version/bar provenance. | Users can distinguish simulated auto entries from manually accepted ones and inspect their origin. Outcomes are review data, not self-training; fixed rules are not altered. |
 
+## 2026-10-06 — Restrict new entries to the usable chart window
+
+| Decision | Reason |
+| --- | --- |
+| Allow new paper entries only on weekdays from 09:30 inclusive to 15:15 exclusive, using Asia/Kolkata time. | The user requested entries within the period their charts/data are available, avoiding the opening and closing edges. |
+| Apply the window to generated signal eligibility, manual API submissions, and the database insert trigger. | Multiple layers prevent manual or direct authenticated database writes from bypassing the intended entry hours. |
+| Keep paper exit monitoring and outcome resolution independent of the entry window. | Existing open positions still need stop/target checks and historical observations need resolution after new-entry time has ended. |
+
 ## 2026-10-05 — Explaining backtest and evaluation metrics
 
 | Decision | Reason |
