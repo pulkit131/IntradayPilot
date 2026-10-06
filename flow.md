@@ -67,5 +67,6 @@ Reference capital × risk percentage gives the per-trade rupee risk budget. Dail
 - Migration 004 adds the weekday 09:30–15:15 IST entry-window check to the database trade trigger.
 - Migration 005 adds the account-wide one-open-position check to the database trade trigger.
 - Migration 006 adds staged target levels and persistent trailing-stop state, and prevents an active trail from moving backward.
+- Migration 007 removes the fixed maximum paper capital, risk percentage, and daily allocation constraints; values must remain positive and finite.
 - Supabase Auth owns the account identities. App tables are shared tables keyed by `user_id`, not a separate physical table per account.
 - No market-bar archive, login-location field, service-role key, or shared public signal write endpoint is used.

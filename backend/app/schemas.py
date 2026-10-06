@@ -110,9 +110,9 @@ class UserSettings(BaseModel):
 
 
 class UserSettingsUpdate(BaseModel):
-    paper_capital_inr: float = Field(gt=0, le=100_000_000)
-    paper_risk_percent: float = Field(gt=0, le=5)
-    daily_allocation_inr: float = Field(gt=0, le=100_000_000)
+    paper_capital_inr: float = Field(gt=0, allow_inf_nan=False)
+    paper_risk_percent: float = Field(gt=0, allow_inf_nan=False)
+    daily_allocation_inr: float = Field(gt=0, allow_inf_nan=False)
     auto_paper_enabled: bool | None = None
 
 

@@ -851,8 +851,21 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
                 "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
                 "daily_allocation_inr": 1_000,
             })
+            high_risk_settings = await client.put("/api/settings", json={
+                "paper_capital_inr": 200_000_000, "paper_risk_percent": 150,
+                "daily_allocation_inr": 250_000_000,
+            })
+            assert high_risk_settings.status_code == 200
+            assert high_risk_settings.json()["paper_capital_inr"] == 200_000_000
+            assert high_risk_settings.json()["paper_risk_percent"] == 150
+            restored_settings = await client.put("/api/settings", json={
+                "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
+                "daily_allocation_inr": 1_000,
+            })
+            assert restored_settings.status_code == 200
             invalid_settings = await client.put("/api/settings", json={
-                "paper_capital_inr": 200_000, "paper_risk_percent": 6,
+                "paper_capital_inr": 0, "paper_risk_percent": -1,
+                "daily_allocation_inr": 0,
             })
             assert invalid_settings.status_code == 422
 

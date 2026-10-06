@@ -52,6 +52,7 @@ The Backtest page simulates a fixed EMA/VWAP strategy against the provider's ava
 - A signed-in user can read/write only that user's journal, settings, and evaluation records.
 - There is no app-provided admin directory or login-location collection.
 - Apply migrations in order: `backend/migrations/001_personal_data.sql`, `backend/migrations/002_allocation_and_evaluation.sql`, `backend/migrations/003_automatic_paper_trading.sql`, `backend/migrations/004_paper_entry_window.sql`, `backend/migrations/005_single_open_position.sql`, then `backend/migrations/006_trailing_paper_exits.sql`.
+- Migration 007 removes the fixed upper limits for positive reference capital, risk percentage, and daily paper allocation. A risk percentage above 100 means the configured paper risk budget can exceed the reference capital; settings remain simulation-only and positive finite values are required.
 - Only a Supabase public anon/publishable key is used by the app. Never put a service-role/secret key in frontend or backend app configuration.
 
 ## Suggested way to use it
