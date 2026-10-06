@@ -40,6 +40,8 @@ The Model health page summarizes compact, per-user observations of BUY/SELL/WAIT
 
 The evaluation data is used to inspect the fixed rules; the app does **not** train a model or automatically change its criteria from outcomes. Automatic paper trading supplies more observed simulated trades for review, not self-modifying strategy behavior. Evaluation updates and paper entries/exits occur only when an authenticated app scan runs and usable provider bars are available. If the page/app is closed, no unattended scan or exit monitor runs.
 
+The **Strategy improvement review** on Model health uses per-user resolved directional observations to show exploratory indicator-bucket differences when the sample has at least 30 resolved outcomes and each bucket has at least 15 observations. It separately flags symbol/direction journal groups with at least five closed trades and negative net P&L. These datasets are not joined as if they were the same trades. Results are in-sample hypotheses, not causal evidence; no indicator, signal, or setting is changed automatically. Changes should only be considered after validation on later unseen data with estimated costs against the unchanged baseline.
+
 ## Backtest
 
 The Backtest page simulates a fixed EMA/VWAP strategy against the provider's available 15-minute history (roughly 60 days). It reports trade count, win rate, return, maximum drawdown, profit factor, expectancy, average outcomes, per-trade Sharpe, and an equity curve. Costs and bar-based fills are approximations; the simulation is not a prediction, walk-forward ML validation, or proof that the live scanner will perform similarly.

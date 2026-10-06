@@ -178,6 +178,67 @@ def test_observation_payload_is_compact_and_evaluation_metrics_are_separate():
     assert metrics["strategy_version"] == "ema-vwap-rsi-v1"
 
 
+def test_strategy_review_flags_only_supported_exploratory_patterns():
+    from app.services.strategy_review import strategy_review
+
+    observations = []
+    for index in range(30):
+        is_win = index >= 15
+        observations.append({
+            "strategy_version": "ema-vwap-rsi-v1",
+            "direction": "BUY",
+            "outcome": "win" if is_win else "loss",
+            "outcome_r": 1.5 if is_win else -1,
+            "resolution_status": "resolved",
+            "entry_price": 100,
+            "indicator_context": {
+                "rsi": 65 if is_win else 55,
+                "rvol": 1.5 if is_win else 0.8,
+                "atr": 1.2,
+            },
+        })
+    trades = [
+        {"symbol": "RELIANCE.NS", "direction": "BUY", "status": "stop", "pnl": -10}
+        for _ in range(5)
+    ]
+
+    result = strategy_review(observations, trades)
+
+    assert result["status"] == "exploratory"
+    assert result["signal_observations"]["resolved_directional"] == 30
+    assert {row["indicator"] for row in result["signal_observations"]["indicator_patterns"]} == {
+        "Direction-aligned RSI", "Relative volume",
+    }
+    assert result["paper_journal"]["net_pnl"] == -50
+    assert result["paper_journal"]["weak_spots"] == [{
+        "symbol": "RELIANCE.NS", "direction": "BUY", "closed_trades": 5,
+        "win_rate": 0.0, "net_pnl": -50,
+    }]
+    assert "never changes" in result["guardrails"][0]
+    assert "in-sample" in result["guardrails"][1]
+    assert "unseen data" in result["guardrails"][2]
+
+
+def test_strategy_review_reports_insufficient_sample_without_indicator_findings():
+    from app.services.strategy_review import strategy_review
+
+    result = strategy_review([
+        {
+            "strategy_version": "ema-vwap-rsi-v1",
+            "direction": "BUY",
+            "outcome": "loss",
+            "outcome_r": -1,
+            "resolution_status": "resolved",
+            "entry_price": 100,
+            "indicator_context": {"rsi": 60, "rvol": 1, "atr": 1},
+        }
+    ], [])
+
+    assert result["status"] == "insufficient_data"
+    assert result["signal_observations"]["indicator_patterns"] == []
+    assert result["paper_journal"]["total_trades"] == 0
+
+
 def test_additive_migration_scopes_observations_and_enforces_trade_budgets():
     from pathlib import Path
 
@@ -748,6 +809,10 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             settings_response = await client.get("/api/settings")
             assert settings_response.status_code == 200
             assert settings_response.json()["paper_capital_inr"] == 100_000
+            review_response = await client.get("/api/strategy-review")
+            assert review_response.status_code == 200
+            assert review_response.json()["status"] == "insufficient_data"
+            assert review_response.json()["paper_journal"]["total_trades"] == 0
             saved = await client.put("/api/settings", json={
                 "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
                 "daily_allocation_inr": 1_000,

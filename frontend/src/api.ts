@@ -1,4 +1,4 @@
-import type { Opportunity, Overview, PaperEvaluation, PaperTrade, Performance, RiskSettings } from './types'
+import type { Opportunity, Overview, PaperEvaluation, PaperTrade, Performance, RiskSettings, StrategyReview } from './types'
 import { supabase } from './auth'
 
 // Relative requests use the Vercel same-domain /api rewrite in production.
@@ -78,6 +78,7 @@ export const api = {
   trades: () => get<PaperTrade[]>('/api/trades'),
   performance: () => get<Performance>('/api/performance'),
   evaluation: () => get<PaperEvaluation>('/api/evaluation'),
+  strategyReview: () => get<StrategyReview>('/api/strategy-review'),
   openTrade: async (trade: Pick<PaperTrade, 'symbol' | 'direction' | 'entry' | 'stop_loss' | 'target' | 'target_one' | 'quantity' | 'signal_reason'>) => {
     const response = await request('/api/trades', {
       method: 'POST',

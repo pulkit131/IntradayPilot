@@ -10,7 +10,7 @@ import type { BacktestResult } from './api'
 import AuthPage from './AuthPage'
 import { supabase } from './auth'
 import MarketChart from './MarketChart'
-import type { Opportunity, Overview, PaperEvaluation, PaperEvaluationMetric, PaperTrade, Performance, RiskSettings } from './types'
+import type { Opportunity, Overview, PaperEvaluation, PaperEvaluationMetric, PaperTrade, Performance, RiskSettings, StrategyReview } from './types'
 import type { User } from '@supabase/supabase-js'
 import './evaluation.css'
 import './model-health.css'
@@ -41,6 +41,8 @@ function App() {
   const [trades, setTrades] = useState<PaperTrade[]>([])
   const [performance, setPerformance] = useState<Performance | null>(null)
   const [evaluation, setEvaluation] = useState<PaperEvaluation | null>(null)
+  const [strategyReview, setStrategyReview] = useState<StrategyReview | null>(null)
+  const [strategyReviewError, setStrategyReviewError] = useState('')
   const [selected, setSelected] = useState<Opportunity | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -69,6 +71,8 @@ function App() {
         authUserId.current = user?.id ?? null
         setTrades([])
         setPerformance(null)
+        setStrategyReview(null)
+        setStrategyReviewError('')
         setSettings(null)
         setOpportunities([])
         setSelected(null)
@@ -103,6 +107,7 @@ function App() {
       ['watchlist', api.universe().then(setUniverse)],
       ['risk settings', api.settings().then(setSettings)],
       ['paper evaluation', api.evaluation().then(setEvaluation)],
+      ['strategy review', api.strategyReview().then(setStrategyReview)],
     ] as const
     const outcomes = await Promise.allSettled(requests.map(([, request]) => request))
     const failures = outcomes.flatMap((result, index) => result.status === 'rejected'
@@ -128,6 +133,20 @@ function App() {
     const timer = window.setInterval(() => { void refresh() }, 60_000)
     return () => window.clearInterval(timer)
   }, [authReady, authUser, refresh])
+
+  useEffect(() => {
+    if (!authUser || tab !== 'Model health') return
+    let active = true
+    setStrategyReviewError('')
+    void api.strategyReview().then(review => {
+      if (active) setStrategyReview(review)
+    }).catch(error => {
+      if (active) {
+        setStrategyReviewError(error instanceof Error ? error.message : 'Strategy review could not be loaded.')
+      }
+    })
+    return () => { active = false }
+  }, [authUser, tab])
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
@@ -302,7 +321,7 @@ function App() {
               <div className="panel"><div className="panel-heading"><div><h3>Paper journal</h3><p>Your decisions, tracked without risk</p></div><button className="text-button" onClick={() => setTab('Paper journal')}>View all <ArrowUpRight size={14}/></button></div>{trades.length ? <div className="journal-list">{trades.slice(0, 3).map(trade => <div className="journal-row" key={trade.id}><div className={`mini-direction ${trade.direction.toLowerCase()}`}>{trade.direction === 'BUY' ? <ArrowUpRight size={14}/> : <ArrowDownRight size={14}/>}</div><div className="journal-name"><b>{trade.symbol.replace('.NS', '')}</b><span>{trade.is_automatic ? 'AUTO · ' : ''}{trade.direction} · {trade.quantity} shares</span></div><div className="journal-result"><b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{trade.pnl == null ? 'Open' : money(trade.pnl, 0)}</b><span>{trade.status === 'open' ? <button className="close-trade" onClick={() => void closeTrade(trade)}>Close</button> : trade.status}</span></div></div>)}</div> : <div className="journal-empty"><span>No paper trades yet.</span><span>Accept an enabled signal or enable automatic paper mode in Settings.</span></div>}<div className="journal-footer"><span>Closed trades</span><b>{performance?.closed_trades ?? 0}</b><span>Win rate</span><b>{performance?.win_rate == null ? '—' : `${(performance.win_rate * 100).toFixed(0)}%`}</b><span>Net P&L</span><b className={(performance?.net_pnl ?? 0) >= 0 ? 'positive' : 'negative'}>{money(performance?.net_pnl, 0)}</b></div></div>
             </section>
             <footer className="disclaimer"><ShieldCheck size={14}/><span>Decision support only. Probabilities are historical frequencies, not guarantees. Paper stops/targets are checked on completed provider bars while this app is active; no broker execution or guaranteed fills.</span><button>Read risk disclosure <ExternalLink size={12}/></button></footer>
-          </> : tab === 'Paper journal' ? <JournalPage trades={trades} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Model health' ? <EvaluationPage evaluation={evaluation}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
+          </> : tab === 'Paper journal' ? <JournalPage trades={trades} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Model health' ? <EvaluationPage evaluation={evaluation} review={strategyReview} reviewError={strategyReviewError}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
         </div>
       </main>
     </div>
@@ -389,7 +408,7 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
   return <div className="metric-card"><div className="metric-label">{label}<span>{icon}</span></div><b>{value}</b><small>Paper performance only</small></div>
 }
 
-function EvaluationPage({ evaluation }: { evaluation: PaperEvaluation | null }) {
+function EvaluationPage({ evaluation, review, reviewError }: { evaluation: PaperEvaluation | null; review: StrategyReview | null; reviewError: string }) {
   const dates = evaluation?.date_span
   const metric = (title: string, description: string, data: PaperEvaluationMetric) => (
     <section className="evaluation-card" key={title}>
@@ -427,6 +446,7 @@ function EvaluationPage({ evaluation }: { evaluation: PaperEvaluation | null }) 
       {metric('WAIT · hypothetical BUY', 'If a BUY had been taken when the rules said WAIT, what followed?', evaluation?.wait_long ?? emptyEvaluationMetric)}
       {metric('WAIT · hypothetical SELL', 'If a SELL had been taken when the rules said WAIT, what followed?', evaluation?.wait_short ?? emptyEvaluationMetric)}
     </div>
+    <StrategyReviewPanel review={review} error={reviewError}/>
     <section className="evaluation-explainer">
       <h2>How to read these numbers</h2>
       <div><p><b>Target-first rate</b> is target hits divided by all resolved outcomes, including timeouts. The separate rate excluding timeouts compares only cases where target or stop was reached.</p>
@@ -440,6 +460,61 @@ function EvaluationPage({ evaluation }: { evaluation: PaperEvaluation | null }) 
 const emptyEvaluationMetric: PaperEvaluationMetric = {
   observations: 0, resolved_samples: 0, wins: 0, losses: 0, timeouts: 0, unknown: 0,
   win_rate: null, decisive_win_rate: null, expectancy_r: null,
+}
+
+function StrategyReviewPanel({ review, error }: { review: StrategyReview | null; error: string }) {
+  return <section className="strategy-review">
+    <div className="evaluation-section-title">
+      <h2>Strategy improvement review</h2>
+      <p>Evidence-led review only · active rules are never changed automatically</p>
+    </div>
+    {error ? <div className="strategy-review-empty">{error}</div> : !review
+      ? <div className="strategy-review-empty">Loading your private strategy review…</div>
+      : <>
+        <div className="strategy-review-summary">
+          <b>{review.status === 'exploratory' ? 'Exploratory evidence available' : 'Collecting evidence'}</b>
+          <span>{review.summary}</span>
+          <small>Current strategy: {review.strategy_version}</small>
+        </div>
+        <div className="strategy-review-columns">
+          <article className="strategy-review-card">
+            <h3>Model health · all directional calls</h3>
+            <div className="strategy-review-stats">
+              <span>Resolved <b>{review.signal_observations.resolved_directional}</b></span>
+              <span>Target first <b>{review.signal_observations.win_rate == null ? '—' : `${(review.signal_observations.win_rate * 100).toFixed(1)}%`}</b></span>
+              <span>Average result <b>{review.signal_observations.expectancy_r == null ? '—' : `${review.signal_observations.expectancy_r.toFixed(2)}R`}</b></span>
+            </div>
+            {review.signal_observations.indicator_patterns.length
+              ? <div className="strategy-review-findings">{review.signal_observations.indicator_patterns.map(pattern =>
+                <div key={pattern.indicator}>
+                  <b>{pattern.indicator}</b>
+                  <span>Below/equal {pattern.split_value}: {(pattern.lower_win_rate * 100).toFixed(1)}% ({pattern.lower_samples}); above: {(pattern.higher_win_rate * 100).toFixed(1)}% ({pattern.higher_samples})</span>
+                  <small>{pattern.observation} {pattern.caution}</small>
+                </div>,
+              )}</div>
+              : <p className="strategy-review-note">No indicator pattern meets the minimum sample and difference checks. At least {review.minimum_directional_samples} resolved directional outcomes are needed before comparisons.</p>}
+          </article>
+          <article className="strategy-review-card">
+            <h3>Paper journal · selected simulated trades</h3>
+            <div className="strategy-review-stats">
+              <span>Closed <b>{review.paper_journal.closed_trades}</b></span>
+              <span>Win rate <b>{review.paper_journal.win_rate == null ? '—' : `${(review.paper_journal.win_rate * 100).toFixed(1)}%`}</b></span>
+              <span>Net P&amp;L <b>{money(review.paper_journal.net_pnl, 0)}</b></span>
+            </div>
+            {review.paper_journal.weak_spots.length
+              ? <div className="strategy-review-findings">{review.paper_journal.weak_spots.map(spot =>
+                <div key={`${spot.symbol}-${spot.direction}`}>
+                  <b>{spot.symbol.replace('.NS', '')} · {spot.direction}</b>
+                  <span>{spot.closed_trades} closed · {(spot.win_rate * 100).toFixed(1)}% wins · {money(spot.net_pnl, 0)} net</span>
+                  <small>Review this subgroup; fewer than five trades are not flagged.</small>
+                </div>,
+              )}</div>
+              : <p className="strategy-review-note">No symbol/direction subgroup with at least five closed trades has negative net P&amp;L.</p>}
+          </article>
+        </div>
+        <p className="strategy-review-guardrail">{review.guardrails.join(' ')}</p>
+      </>}
+  </section>
 }
 
 function SettingsPage({ settings, onSave }: {

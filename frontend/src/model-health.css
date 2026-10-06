@@ -31,6 +31,7 @@
 .evaluation-explainer>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .evaluation-explainer>div p{margin:0}
 .evaluation-caution{padding-top:11px;border-top:1px solid #f0f1f5}
+.strategy-review{margin-top:24px}.strategy-review-summary,.strategy-review-card{padding:14px;background:#fff;border:1px solid #ebedf2;border-radius:7px}.strategy-review-summary{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}.strategy-review-summary>b,.strategy-review-card h3{font-size:11px;color:#34394c}.strategy-review-summary>span,.strategy-review-summary>small,.strategy-review-note,.strategy-review-guardrail{font-size:9px;line-height:1.6;color:#818797}.strategy-review-summary>small{color:#858b99}.strategy-review-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.strategy-review-card h3{margin:0 0 11px}.strategy-review-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 0;border-top:1px solid #f0f1f5;border-bottom:1px solid #f0f1f5}.strategy-review-stats span{display:flex;flex-direction:column;gap:4px;font-size:8px;color:#858b99}.strategy-review-stats b{font-size:11px;color:#34394c}.strategy-review-findings{display:flex;flex-direction:column}.strategy-review-findings>div{display:flex;flex-direction:column;gap:4px;padding:10px 0;border-bottom:1px solid #f0f1f5}.strategy-review-findings>div:last-child{border-bottom:0}.strategy-review-findings b{font-size:9px;color:#42485a}.strategy-review-findings span,.strategy-review-findings small{font-size:8px;line-height:1.5;color:#818797}.strategy-review-note{margin:10px 0 0}.strategy-review-guardrail{margin:10px 0 0;padding-top:9px;border-top:1px solid #f0f1f5}.strategy-review-empty{padding:16px;background:#fff;border:1px solid #ebedf2;border-radius:7px;font-size:10px;color:#818797}
 .backtest-guide{display:flex;flex-direction:column;gap:6px;margin:-8px 0 13px;padding:13px 15px;background:#fff;border:1px solid #ebedf2;border-radius:6px}
 .backtest-guide b{font-size:10px;color:#42485a}
 .backtest-guide span{font-size:9px;line-height:1.6;color:#818797}
@@ -39,4 +40,5 @@
 .backtest-stat-grid b{margin-top:2px}
 @media(max-width:850px){.evaluation-counts{grid-template-columns:repeat(3,minmax(0,1fr))}.evaluation-grid{grid-template-columns:1fr}.evaluation-explainer>div{grid-template-columns:1fr}}
 @media(max-width:680px){.allocation-strip,.evaluation-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.allocation-strip{margin-top:0}.allocation-strip small{grid-column:auto}}
+@media(max-width:680px){.strategy-review-columns{grid-template-columns:1fr}}
 @media(max-width:520px){.evaluation-section-title{align-items:flex-start;flex-direction:column;gap:5px}}

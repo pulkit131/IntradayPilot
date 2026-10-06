@@ -18,6 +18,7 @@ from app.services.analysis import analyze, data_status, entry_window_is_open, ti
 from app.services.evaluation import (
     STRATEGY_VERSION, evaluation_metrics, make_observation, resolve_row,
 )
+from app.services.strategy_review import strategy_review
 from app.services.risk import calculate_position_size
 from app.indicators.technical import add_indicators
 from app.services.supabase import rest_request
@@ -470,6 +471,49 @@ async def paper_evaluation(user: AuthenticatedUser = Depends(require_user)) -> d
     return evaluation_metrics(rows)
 
 
+async def _fetch_all_rows(
+    resource: str,
+    user: AuthenticatedUser,
+    *,
+    select: str,
+    order: str,
+) -> list[dict[str, Any]]:
+    page_size = 500
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = await rest_request(
+            "GET", resource, user,
+            query={
+                "select": select,
+                "order": order,
+                "limit": str(page_size),
+                "offset": str(offset),
+            },
+        )
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
+        offset += page_size
+
+
+@app.get("/api/strategy-review")
+async def get_strategy_review(user: AuthenticatedUser = Depends(require_user)) -> dict[str, Any]:
+    observations = await _fetch_all_rows(
+        "signal_observations",
+        user,
+        select="strategy_version,direction,outcome,outcome_r,resolution_status,entry_price,indicator_context",
+        order="bar_time.asc",
+    )
+    trades = await _fetch_all_rows(
+        "paper_trades",
+        user,
+        select="status,pnl",
+        order="created_at.asc,id.asc",
+    )
+    return strategy_review(observations, trades)
+
+
 @app.get("/api/universe")
 def stock_universe() -> list[dict[str, str]]:
     return [{"symbol": symbol, "company": company} for symbol, company in UNIVERSE]
@@ -619,23 +663,9 @@ def _trade_model(row: dict[str, Any]) -> PaperTrade:
 
 @app.get("/api/trades", response_model=list[PaperTrade])
 async def list_trades(user: AuthenticatedUser = Depends(require_user)) -> list[PaperTrade]:
-    page_size = 500
-    rows: list[dict[str, Any]] = []
-    offset = 0
-    while True:
-        page = await rest_request(
-            "GET", "paper_trades", user,
-            query={
-                "select": "*",
-                "order": "created_at.desc,id.desc",
-                "limit": str(page_size),
-                "offset": str(offset),
-            },
-        )
-        rows.extend(page)
-        if len(page) < page_size:
-            break
-        offset += page_size
+    rows = await _fetch_all_rows(
+        "paper_trades", user, select="*", order="created_at.desc,id.desc",
+    )
     return [_trade_model(row) for row in rows]
 
 

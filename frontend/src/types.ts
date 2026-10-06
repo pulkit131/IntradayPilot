@@ -108,6 +108,53 @@ export type PaperEvaluation = {
   note: string
 }
 
+export type StrategyReview = {
+  strategy_version: string
+  status: 'insufficient_data' | 'exploratory'
+  minimum_directional_samples: number
+  signal_observations: {
+    resolved_directional: number
+    wins: number
+    losses: number
+    win_rate: number | null
+    expectancy_r: number | null
+    all_observations: number
+    pending: number
+    unknown: number
+    indicator_patterns: {
+      indicator: string
+      split_value: number
+      lower_samples: number
+      lower_win_rate: number
+      higher_samples: number
+      higher_win_rate: number
+      difference_percentage_points: number
+      observation: string
+      caution: string
+    }[]
+  }
+  paper_journal: {
+    total_trades: number
+    open_trades: number
+    closed_trades: number
+    wins: number
+    losses: number
+    win_rate: number | null
+    net_pnl: number
+    profit_factor: number | null
+    weak_spots: {
+      symbol: string
+      direction: string
+      closed_trades: number
+      win_rate: number
+      net_pnl: number
+    }[]
+    note: string
+  }
+  summary: string
+  guardrails: string[]
+}
+
 export type RiskSettings = {
   paper_capital_inr: number
   paper_risk_percent: number
