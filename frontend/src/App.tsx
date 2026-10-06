@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  Activity, ArrowDownRight, ArrowUpRight, Bell, BookOpen, ChevronDown, CircleHelp, Moon, Sun,
+  Activity, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, CalendarDays, ChevronDown, CircleHelp, Moon, Sun,
   Clock3, Command, Compass, ExternalLink, FileChartColumnIncreasing,
   LayoutDashboard, LogOut, Maximize2, Menu, Minimize2, MoreHorizontal, Plus, RefreshCw, Search, Settings2, ShieldCheck,
   SlidersHorizontal, Sparkles, TrendingDown, TrendingUp, X,
@@ -14,6 +14,7 @@ import type { Opportunity, Overview, PaperEvaluation, PaperEvaluationMetric, Pap
 import type { User } from '@supabase/supabase-js'
 import './evaluation.css'
 import './model-health.css'
+import './pnl-calendar.css'
 import './dark-mode.css'
 import './chart-expand.css'
 
@@ -52,6 +53,7 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [pnlCalendarOpen, setPnlCalendarOpen] = useState(false)
   const authUserId = useRef<string | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
 
@@ -158,6 +160,7 @@ function App() {
       if (event.key === 'Escape') {
         setSearchOpen(false)
         setNotificationsOpen(false)
+        setPnlCalendarOpen(false)
       }
     }
     window.addEventListener('keydown', handleShortcut)
@@ -181,6 +184,21 @@ function App() {
     () => opportunities.filter(item => item.signal.enabled).length,
     [opportunities],
   )
+  const dailyRealizedPnl = useMemo(() => {
+    const totals = new Map<string, { pnl: number; count: number }>()
+    for (const trade of trades) {
+      if (trade.status === 'open' || trade.closed_at == null || trade.pnl == null || !Number.isFinite(trade.pnl)) continue
+      const closedAt = new Date(trade.closed_at)
+      if (Number.isNaN(closedAt.getTime())) continue
+      const day = indiaDate(closedAt)
+      const total = totals.get(day) ?? { pnl: 0, count: 0 }
+      total.pnl += trade.pnl
+      total.count += 1
+      totals.set(day, total)
+    }
+    return totals
+  }, [trades])
+  const todayPnl = dailyRealizedPnl.get(indiaDate(new Date()))?.pnl ?? 0
   const stockName = (symbol: string) => opportunities.find(item => item.symbol === symbol)?.company ?? symbol.replace('.NS', '')
 
   function selectSearchResult(symbol: string) {
@@ -258,7 +276,7 @@ function App() {
       </aside>
       {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation"/>}
       <main className="main-area">
-        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><button className="icon-button theme-toggle" type="button" aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} aria-pressed={darkMode} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode(mode => !mode)}>{darkMode ? <Sun size={17}/> : <Moon size={17}/>}</button><button className="icon-button search-button" aria-label="Search watchlist" aria-haspopup="dialog" onClick={() => { setSearchOpen(true); setNotificationsOpen(false) }}><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(open => !open); setSearchOpen(false) }}><Bell size={17}/><span/></button><div className="top-avatar" aria-label="Signed in account">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div>{notificationsOpen && <div className="notification-popover" role="status"><b>IntradayPilot status</b><p>{overview?.data.quality === 'good' ? 'Market data is fresh.' : overview?.data.message ?? 'Waiting for market data.'}</p><p>{enabledSignals ? `${enabledSignals} enabled paper setup${enabledSignals === 1 ? '' : 's'} available.` : 'No paper setups currently meet all signal checks.'}</p><button onClick={() => { setNotificationsOpen(false); void refresh(true) }}><RefreshCw size={13}/> Refresh data</button></div>}</div></header>
+        <header className="topbar"><div className="crumbs"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>{tab}</b></div><div className="top-actions"><div className={`connection ${overview?.data.quality === 'good' ? 'connected' : ''}`}><span className="status-dot"/>{overview?.data.quality === 'good' ? 'Data connected' : 'Data unavailable'}</div><PnlCalendarToggle todayPnl={todayPnl} dailyPnl={dailyRealizedPnl} open={pnlCalendarOpen} onToggle={() => { setPnlCalendarOpen(open => !open); setNotificationsOpen(false); setSearchOpen(false) }}/><button className="icon-button theme-toggle" type="button" aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} aria-pressed={darkMode} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode(mode => !mode)}>{darkMode ? <Sun size={17}/> : <Moon size={17}/>}</button><button className="icon-button search-button" aria-label="Search watchlist" aria-haspopup="dialog" onClick={() => { setSearchOpen(true); setNotificationsOpen(false); setPnlCalendarOpen(false) }}><Search size={17}/><kbd><Command size={11}/> K</kbd></button><button className="icon-button top-bell" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(open => !open); setSearchOpen(false); setPnlCalendarOpen(false) }}><Bell size={17}/><span/></button><div className="top-avatar" aria-label="Signed in account">{(authUser.email ?? 'U').slice(0, 1).toUpperCase()}</div>{notificationsOpen && <div className="notification-popover" role="status"><b>IntradayPilot status</b><p>{overview?.data.quality === 'good' ? 'Market data is fresh.' : overview?.data.message ?? 'Waiting for market data.'}</p><p>{enabledSignals ? `${enabledSignals} enabled paper setup${enabledSignals === 1 ? '' : 's'} available.` : 'No paper setups currently meet all signal checks.'}</p><button onClick={() => { setNotificationsOpen(false); void refresh(true) }}><RefreshCw size={13}/> Refresh data</button></div>}</div></header>
         {searchOpen && <div className="search-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setSearchOpen(false) }}>
           <section className="search-dialog" role="dialog" aria-modal="true" aria-labelledby="search-title">
             <div className="search-dialog-heading"><h2 id="search-title">Search NSE watchlist</h2><button className="icon-button" onClick={() => setSearchOpen(false)} aria-label="Close search"><X size={18}/></button></div>
@@ -338,6 +356,90 @@ function OpportunityRow({ item, rank, selected, onSelect, onAccept }: { item: Op
     <span className="row-level">{signal.entry_low ? money(signal.entry_low) : '—'}</span><span className="row-level stop-value">{money(signal.stop_loss)}</span><span className="row-rr">{signal.risk_reward ? `1:${signal.risk_reward}` : '—'}</span>
     <button className="row-action" onClick={event => { event.stopPropagation(); if (signal.enabled) onAccept() }} disabled={!signal.enabled} aria-label="Accept paper trade"><Plus size={16}/></button>
     <div className="row-reason">{item.data.quality !== 'good' ? item.data.message : signal.reason}</div>
+  </div>
+}
+
+function PnlCalendarToggle({
+  todayPnl,
+  dailyPnl,
+  open,
+  onToggle,
+}: {
+  todayPnl: number
+  dailyPnl: ReadonlyMap<string, { pnl: number; count: number }>
+  open: boolean
+  onToggle: () => void
+}) {
+  const [month, setMonth] = useState(() => {
+    const [year, monthNumber] = indiaDate(new Date()).split('-').map(Number)
+    return new Date(Date.UTC(year, monthNumber - 1, 1))
+  })
+  const year = month.getUTCFullYear()
+  const monthIndex = month.getUTCMonth()
+  const today = indiaDate(new Date())
+  const [todayYear, todayMonth] = today.split('-').map(Number)
+  const isCurrentMonth = year === todayYear && monthIndex === todayMonth - 1
+  const monthTitle = new Intl.DateTimeFormat('en-IN', {
+    month: 'long', year: 'numeric', timeZone: 'UTC',
+  }).format(month)
+  const dayCount = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
+  const offset = (new Date(Date.UTC(year, monthIndex, 1)).getUTCDay() + 6) % 7
+  const cells: (number | null)[] = [
+    ...Array.from({ length: offset }, () => null),
+    ...Array.from({ length: dayCount }, (_, index) => index + 1),
+  ]
+
+  return <div className="pnl-calendar-anchor">
+    <button
+      className={`pnl-summary ${todayPnl > 0 ? 'positive' : todayPnl < 0 ? 'negative' : ''}`}
+      type="button"
+      aria-label={`Today's realized paper P&L ${money(todayPnl, 0)}. Open P&L calendar`}
+      aria-expanded={open}
+      aria-controls="pnl-calendar"
+      onClick={onToggle}
+    >
+      <CalendarDays size={15}/>
+      <span><small>TODAY P&amp;L</small><b>{money(todayPnl, 0)}</b></span>
+    </button>
+    {open && <div className="pnl-calendar-popover" id="pnl-calendar" role="dialog" aria-label="Daily realized paper P&L calendar">
+      <div className="pnl-calendar-heading">
+        <button type="button" aria-label="Previous month" onClick={() => setMonth(value => new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth() - 1, 1)))}>
+          <ArrowLeft size={15}/>
+        </button>
+        <b>{monthTitle}</b>
+        <button
+          type="button"
+          aria-label="Next month"
+          disabled={isCurrentMonth}
+          onClick={() => setMonth(value => new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + 1, 1)))}
+        >
+          <ArrowRight size={15}/>
+        </button>
+      </div>
+      <div className="pnl-calendar-grid">
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day =>
+          <span className="pnl-calendar-weekday" key={day}>{day}</span>,
+        )}
+        {cells.map((day, index) => {
+          if (day == null) return <span className="pnl-calendar-empty" key={`empty-${index}`}/>
+          const key = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+          const total = dailyPnl.get(key)
+          const resultTone = total ? (total.pnl > 0 ? 'positive' : total.pnl < 0 ? 'negative' : 'flat') : ''
+          return <div
+            className={`pnl-calendar-day ${resultTone} ${key === today ? 'today' : ''}`}
+            key={key}
+            title={total ? `${total.count} closed paper trade${total.count === 1 ? '' : 's'}` : undefined}
+          >
+            <span>{day}</span>
+            {total ? <b>{money(total.pnl, 0)}</b> : <small>—</small>}
+          </div>
+        })}
+      </div>
+      <div className="pnl-calendar-footer">
+        <span>Realized P&amp;L · India time (IST)</span>
+        <span>Open trades are not included</span>
+      </div>
+    </div>}
   </div>
 }
 
