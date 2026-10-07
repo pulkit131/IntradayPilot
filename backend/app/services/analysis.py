@@ -203,6 +203,7 @@ def analyze(
         quantity, max_risk = calculate_position_size(
             configured_capital, configured_risk, price, stop,
             daily_allocation_remaining=daily_allocation_remaining,
+            direction=direction,
         )
         strength = round(min(95, max(5, probability * 100))) if probability is not None else None
         if quantity < 1:

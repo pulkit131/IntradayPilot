@@ -7,6 +7,7 @@ from pandas.testing import assert_frame_equal
 
 from app.indicators.technical import add_indicators
 from app.services.analysis import analyze, entry_window_is_open
+from app.services.brokerage import estimate_groww_intraday_charges, net_pnl_after_charges
 from app.services.risk import calculate_position_size
 from app.services.evaluation import evaluation_metrics, make_observation, resolve_row
 
@@ -52,9 +53,13 @@ def test_session_guard_uses_nse_local_market_hours():
 
 def test_position_size_respects_configured_risk_budget():
     quantity, max_risk = calculate_position_size(100_000, 0.5, 500, 495)
-    assert quantity == 100
-    assert max_risk == 500
-    assert quantity * abs(500 - 495) <= max_risk
+    charges = estimate_groww_intraday_charges(500, 495, quantity, "BUY")["total"]
+    assert quantity < 100
+    assert max_risk == quantity * abs(500 - 495) + charges
+    assert max_risk <= 500
+    assert (quantity + 1) * abs(500 - 495) + estimate_groww_intraday_charges(
+        500, 495, quantity + 1, "BUY",
+    )["total"] > 500
 
 
 def test_position_size_obeys_both_risk_and_remaining_daily_allocation():
@@ -62,10 +67,35 @@ def test_position_size_obeys_both_risk_and_remaining_daily_allocation():
         100_000, 0.5, 100, 95, daily_allocation_remaining=300,
     )
     assert quantity == 3
-    assert max_risk == 15
     assert quantity * 100 <= 300
-    assert quantity * 5 <= max_risk
+    charges = estimate_groww_intraday_charges(100, 95, quantity, "BUY")["total"]
+    assert quantity * 5 + charges == max_risk
+    assert max_risk <= 500
     assert calculate_position_size(100_000, 0.5, 100, 95, 0)[0] == 0
+
+
+def test_groww_intraday_charge_estimate_matches_published_round_trip_example():
+    charges = estimate_groww_intraday_charges(100, 100, 100, "BUY")
+
+    assert charges == {
+        "brokerage": 20.0,
+        "stt": 2.5,
+        "exchange_transaction": 0.59,
+        "sebi": 0.02,
+        "ipft": 0.02,
+        "stamp_duty": 0.3,
+        "gst": 3.71,
+        "total": 27.15,
+    }
+
+
+def test_groww_intraday_charges_apply_buy_and_sell_levies_by_direction():
+    buy_then_sell = estimate_groww_intraday_charges(100, 110, 100, "BUY")
+    sell_then_buy = estimate_groww_intraday_charges(100, 110, 100, "SELL")
+
+    assert buy_then_sell["stt"] > sell_then_buy["stt"]
+    assert buy_then_sell["stamp_duty"] < sell_then_buy["stamp_duty"]
+    assert buy_then_sell["total"] != sell_then_buy["total"]
 
 
 def test_position_size_rejects_zero_stop_distance():
@@ -327,7 +357,11 @@ def test_open_paper_trade_closes_at_stop_on_ambiguous_bar(monkeypatch):
     )
     assert updates[0][3]["status"] == "stop"
     assert updates[0][3]["exit_price"] == 95
-    assert updates[0][3]["pnl"] == -10
+    assert updates[0][3]["gross_pnl"] == -10
+    assert updates[0][3]["estimated_charges"] > 0
+    assert updates[0][3]["pnl"] == net_pnl_after_charges(
+        -10, updates[0][3]["estimated_charges"],
+    )
 
 
 def test_paper_trade_activates_and_ratchets_full_position_trailing_stop(monkeypatch):
@@ -385,7 +419,14 @@ def test_paper_trade_activates_and_ratchets_full_position_trailing_stop(monkeypa
     close_payload = updates[-1][1]
     assert close_payload["status"] == "stop"
     assert close_payload["exit_price"] == trail_updates[1]["stop_loss"]
-    assert close_payload["pnl"] == (close_payload["exit_price"] - trade["entry"]) * trade["quantity"]
+    gross_pnl = (close_payload["exit_price"] - trade["entry"]) * trade["quantity"]
+    assert close_payload["gross_pnl"] == gross_pnl
+    assert close_payload["estimated_charges"] == estimate_groww_intraday_charges(
+        trade["entry"], close_payload["exit_price"], trade["quantity"], trade["direction"],
+    )["total"]
+    assert close_payload["pnl"] == net_pnl_after_charges(
+        gross_pnl, close_payload["estimated_charges"],
+    )
     assert open_trades == []
 
 
@@ -893,7 +934,13 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             })
             assert closed.status_code == 200
             assert closed.json()["status"] == "target"
-            assert closed.json()["pnl"] == 75
+            assert closed.json()["gross_pnl"] == 75
+            assert closed.json()["estimated_charges"] == estimate_groww_intraday_charges(
+                100, 107.5, 10, "BUY",
+            )["total"]
+            assert closed.json()["pnl"] == net_pnl_after_charges(
+                75, closed.json()["estimated_charges"],
+            )
             assert (await client.get("/api/performance")).json()["closed_trades"] == 1
             next_position = await client.post("/api/trades", json={
                 "symbol": "TCS.NS", "direction": "BUY", "entry": 100,

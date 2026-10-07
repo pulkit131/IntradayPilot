@@ -15,6 +15,7 @@ import type { User } from '@supabase/supabase-js'
 import './evaluation.css'
 import './model-health.css'
 import './pnl-calendar.css'
+import './charges.css'
 import './dark-mode.css'
 import './chart-expand.css'
 
@@ -493,7 +494,10 @@ function JournalPage({ trades, onClose }: { trades: PaperTrade[]; onClose: (trad
           <span>{money(trade.entry)} / {money(trade.exit_price)}</span>
           <span>{trade.quantity}</span>
           <span className={`trade-status ${trade.status}`}>{trade.status}{trade.trailing_active ? <small>TRAILING · STOP {money(trade.stop_loss)} · T3 {money(trade.target)}</small> : trade.target_one != null ? <small>TRAILS AT T1 · {money(trade.target_one)} · T3 {money(trade.target)}</small> : null}</span>
-          <b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{money(trade.pnl, 0)}</b>
+          <div className="trade-pnl-cell">
+            <b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{money(trade.pnl, 2)}</b>
+            {trade.pnl != null && <small>Gross {money(trade.gross_pnl, 2)} · fees {money(trade.estimated_charges, 2)}</small>}
+          </div>
           {trade.status === 'open' && <button className="close-trade" onClick={() => onClose(trade)}>Close trade</button>}
         </div>)}
       </div> : <div className="journal-blank">
@@ -502,7 +506,7 @@ function JournalPage({ trades, onClose }: { trades: PaperTrade[]; onClose: (trad
         <span>{period === 'today' ? 'Choose All time to see earlier trades.' : 'Accept an enabled setup or enable automatic paper mode in Settings.'}</span>
       </div>}
     </div>
-    <div className="disclaimer"><ShieldCheck size={14}/><span>Paper results exclude brokerage, slippage, taxes, and live execution effects.</span></div>
+    <div className="disclaimer"><ShieldCheck size={14}/><span>Net P&amp;L deducts estimated Groww NSE intraday charges. Paper fills remain simulated; actual brokerage, taxes, slippage, order fills, and market impact may differ.</span></div>
   </>
 }
 

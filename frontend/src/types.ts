@@ -67,6 +67,8 @@ export type PaperTrade = {
   status: string
   exit_price: number | null
   pnl: number | null
+  gross_pnl: number | null
+  estimated_charges: number
   is_automatic: boolean
   created_at: string
   closed_at: string | null

@@ -20,6 +20,7 @@ from app.services.evaluation import (
 )
 from app.services.strategy_review import strategy_review
 from app.services.risk import calculate_position_size
+from app.services.brokerage import estimate_groww_intraday_charges, net_pnl_after_charges
 from app.indicators.technical import add_indicators
 from app.services.supabase import rest_request
 
@@ -377,6 +378,9 @@ async def _auto_close_paper_trades(
                 (exit_price - float(trade["entry"])) if direction == "BUY"
                 else (float(trade["entry"]) - exit_price)
             ) * int(trade["quantity"])
+            estimated_charges = estimate_groww_intraday_charges(
+                float(trade["entry"]), exit_price, int(trade["quantity"]), direction,
+            )["total"]
             closed = await rest_request(
                 "PATCH", "paper_trades", user,
                 query={
@@ -391,7 +395,9 @@ async def _auto_close_paper_trades(
                 payload={
                     "status": status,
                     "exit_price": exit_price,
-                    "pnl": pnl,
+                    "gross_pnl": pnl,
+                    "estimated_charges": estimated_charges,
+                    "pnl": net_pnl_after_charges(pnl, estimated_charges),
                     "closed_at": datetime.now(timezone.utc).isoformat(),
                 },
                 prefer="return=representation",
@@ -704,6 +710,7 @@ async def create_trade(
     quantity, _ = calculate_position_size(
         settings.paper_capital_inr, settings.paper_risk_percent,
         payload.entry, payload.stop_loss, settings.daily_allocation_remaining_inr,
+        direction=payload.direction,
     )
     if payload.quantity > quantity:
         raise HTTPException(
@@ -743,14 +750,20 @@ async def close_trade(
         reached = payload.exit_price <= row["stop_loss"] if row["direction"] == "BUY" else payload.exit_price >= row["stop_loss"]
         if not reached:
             raise HTTPException(status_code=422, detail="Exit price has not reached the paper stop.")
-    pnl = ((payload.exit_price - row["entry"]) if row["direction"] == "BUY"
-           else (row["entry"] - payload.exit_price)) * row["quantity"]
+    gross_pnl = ((payload.exit_price - row["entry"]) if row["direction"] == "BUY"
+                else (row["entry"] - payload.exit_price)) * row["quantity"]
+    estimated_charges = estimate_groww_intraday_charges(
+        float(row["entry"]), payload.exit_price, int(row["quantity"]), row["direction"],
+    )["total"]
+    pnl = net_pnl_after_charges(gross_pnl, estimated_charges)
     updated = await rest_request(
         "PATCH", "paper_trades", user,
         query={"id": f"eq.{trade_id}", "status": "eq.open", "select": "*"},
         payload={
             "status": payload.status,
             "exit_price": payload.exit_price,
+            "gross_pnl": gross_pnl,
+            "estimated_charges": estimated_charges,
             "pnl": pnl,
             "closed_at": datetime.now(timezone.utc).isoformat(),
         },

@@ -42,8 +42,8 @@ Scans, automatic paper entries, evaluation resolution, and simulated paper exits
 1. The Settings page in `frontend/src/App.tsx` submits reference paper capital, maximum risk percentage, daily paper allocation, and the automatic-paper opt-in through `api.saveSettings`.
 2. `PUT /api/settings` validates the request using `UserSettingsUpdate`.
 3. The API updates only the signed-in user's `user_settings` row and returns open-position notional used and remaining.
-4. `calculate_position_size` in `backend/app/services/risk.py` caps shares by both risk-at-stop and remaining allocation.
-5. `POST /api/trades` repeats the manual-trade budget and single-position checks. The `paper_trade_budget_guard` trigger in migration 005 enforces risk, allocation, and one open position across the account inside Postgres.
+4. `calculate_position_size` in `backend/app/services/risk.py` uses the maximum shares allowed by remaining allocation and configured risk, with estimated Groww charges at the stop included inside that risk budget.
+5. `POST /api/trades` repeats the manual-trade budget and single-position checks. The budget trigger, updated by migration 008, enforces stop risk including estimated round-trip charges, allocation, entry hours, automatic opt-in, and one open position across the account inside Postgres.
 
 Reference capital × risk percentage gives the per-trade rupee risk budget. Daily allocation is a separate notional cap. Open positions continue to use allocation across India-local date rollover.
 
@@ -53,6 +53,7 @@ Reference capital × risk percentage gives the per-trade rupee risk budget. Dail
 - `create_trade` validates direction/levels, risk, and allocation, then inserts the user-owned row into `paper_trades`.
 - Subsequent authenticated watchlist scans keep the full quantity open at Target 1, activate a one-ATR stop trail, and close at Target 3 or the trailing stop. Trail levels ratchet only in the profitable direction. Legacy rows without Target 1 retain their existing single-target behavior. A stop/target collision counts as stop; a gap through stop uses the worse open price.
 - A trade can also be closed manually through the journal. `PATCH /api/trades/{trade_id}` calculates P&L and records the exit. These are simulated records only; there is no broker connection/order.
+- Closed journal rows preserve gross P&L and estimated Groww charges separately; `pnl` is net of those charges. Performance and calendar totals use net P&L. Migration 008 converts existing closed rows to this representation.
 - `GET /api/performance` summarizes closed rows. WAIT diagnostics and signal outcomes do not enter this personal journal.
 
 ## Backtesting
@@ -68,5 +69,6 @@ Reference capital × risk percentage gives the per-trade rupee risk budget. Dail
 - Migration 005 adds the account-wide one-open-position check to the database trade trigger.
 - Migration 006 adds staged target levels and persistent trailing-stop state, and prevents an active trail from moving backward.
 - Migration 007 removes the fixed maximum paper capital, risk percentage, and daily allocation constraints; values must remain positive and finite.
+- Migration 008 adds gross P&L and estimated charges columns, converts closed trade P&L to net, and enforces stop risk inclusive of round-trip charge estimates in the database trigger.
 - Supabase Auth owns the account identities. App tables are shared tables keyed by `user_id`, not a separate physical table per account.
 - No market-bar archive, login-location field, service-role key, or shared public signal write endpoint is used.

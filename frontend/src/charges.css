@@ -1,0 +1,4 @@
+.trade-pnl-cell{display:flex;flex-direction:column;gap:3px}
+.trade-pnl-cell>b{font-size:10px}
+.trade-pnl-cell>small{font-size:7px;font-weight:400;color:#858b99;white-space:nowrap}
+.app-shell[data-theme='dark'] .trade-pnl-cell>small{color:#a4adbd}

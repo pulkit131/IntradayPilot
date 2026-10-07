@@ -94,6 +94,8 @@ class PaperTrade(BaseModel):
     status: str
     exit_price: float | None
     pnl: float | None
+    gross_pnl: float | None = None
+    estimated_charges: float = 0
     is_automatic: bool = False
     created_at: datetime
     closed_at: datetime | None

@@ -23,7 +23,7 @@ Settings store four private, per-user values:
 
 All new manual and automatic paper positions are restricted to weekdays from **9:30 AM IST inclusive to 3:15 PM IST exclusive**. This is an entry-only limit: open positions can still be checked and closed on later scans outside those hours.
 
-Example: ₹100,000 reference capital at 0.5% risk gives a ₹500 risk budget per trade. With a ₹5 entry-to-stop distance, risk permits up to 100 shares; a ₹20,000 daily allocation may reduce this further according to entry notional. Position size is the smaller quantity allowed by the risk limit and available allocation. The amount is a paper limit, not money deposited or invested. Only one paper position may be open per account; it reserves notional until closed, including after the India-local trading day changes.
+Example: ₹100,000 reference capital at 0.5% risk gives a ₹500 risk budget per trade. With a ₹5 entry-to-stop distance, gross price risk alone would permit 100 shares; estimated round-trip charges also count toward the risk cap and may reduce the final quantity. A ₹20,000 daily allocation may reduce it further according to entry notional. Position size is the smaller quantity allowed by the fee-inclusive risk limit and available allocation. The amount is a paper limit, not money deposited or invested. Only one paper position may be open per account; it reserves notional until closed, including after the India-local trading day changes.
 
 ## Paper journal and performance
 
@@ -32,6 +32,7 @@ Example: ₹100,000 reference capital at 0.5% risk gives a ₹500 risk budget pe
 - With automatic paper mode enabled in Settings, a technically valid BUY/SELL candidate can be journaled without waiting for 30 historical examples, but only during the weekday entry window and only when there is no open position anywhere in the account. After scanning the watchlist, it chooses the candidate with the highest opportunity score. Its historical frequency remains unavailable until the sample threshold is met; it is not presented as an ML confidence score. Automatic entries are idempotent per symbol/bar/strategy. The database rechecks opt-in, time window, risk, allocation, and the single-position rule.
 - Manual close remains available in the journal.
 - Closed paper trades show simulated P&L, win rate, and profit factor. Brokerage, taxes, slippage, order fills, liquidity, and market impact may not be fully represented.
+- Closed journal P&L deducts estimated Groww NSE intraday charges for one entry and one exit order. The journal shows gross P&L, estimated charges, and net P&L separately; performance summaries and daily calendar use net P&L. These are estimates, not actual broker billing or fills. Position sizing includes estimated fees at the stop in the configured per-trade risk limit.
 - No broker order is transmitted.
 
 ## Rule evaluation and WAIT diagnostics
@@ -51,8 +52,9 @@ The Backtest page simulates a fixed EMA/VWAP strategy against the provider's ava
 - Supabase Auth stores registered accounts. App data uses shared `paper_trades`, `user_settings`, and `signal_observations` tables with `user_id` and row-level security.
 - A signed-in user can read/write only that user's journal, settings, and evaluation records.
 - There is no app-provided admin directory or login-location collection.
-- Apply migrations in order: `backend/migrations/001_personal_data.sql`, `backend/migrations/002_allocation_and_evaluation.sql`, `backend/migrations/003_automatic_paper_trading.sql`, `backend/migrations/004_paper_entry_window.sql`, `backend/migrations/005_single_open_position.sql`, then `backend/migrations/006_trailing_paper_exits.sql`.
+- Apply migrations in order: `backend/migrations/001_personal_data.sql`, `backend/migrations/002_allocation_and_evaluation.sql`, `backend/migrations/003_automatic_paper_trading.sql`, `backend/migrations/004_paper_entry_window.sql`, `backend/migrations/005_single_open_position.sql`, `backend/migrations/006_trailing_paper_exits.sql`, `backend/migrations/007_unbounded_paper_settings.sql`, then `backend/migrations/008_groww_intraday_charges.sql`.
 - Migration 007 removes the fixed upper limits for positive reference capital, risk percentage, and daily paper allocation. A risk percentage above 100 means the configured paper risk budget can exceed the reference capital; settings remain simulation-only and positive finite values are required.
+- Migration 008 adds estimated Groww charge accounting and converts previously closed paper-trade P&L to net of estimated charges.
 - Only a Supabase public anon/publishable key is used by the app. Never put a service-role/secret key in frontend or backend app configuration.
 
 ## Suggested way to use it
