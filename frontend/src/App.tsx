@@ -45,6 +45,7 @@ function App() {
   const [evaluation, setEvaluation] = useState<PaperEvaluation | null>(null)
   const [strategyReview, setStrategyReview] = useState<StrategyReview | null>(null)
   const [strategyReviewError, setStrategyReviewError] = useState('')
+  const [autoPaperPauseReason, setAutoPaperPauseReason] = useState<string | null>(null)
   const [selected, setSelected] = useState<Opportunity | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -76,6 +77,7 @@ function App() {
         setPerformance(null)
         setStrategyReview(null)
         setStrategyReviewError('')
+        setAutoPaperPauseReason(null)
         setSettings(null)
         setOpportunities([])
         setSelected(null)
@@ -103,6 +105,7 @@ function App() {
       ['market overview', api.overview().then(setOverview)],
       ['signal scan', api.opportunities().then(scan => {
         setOpportunities(scan.opportunities)
+        setAutoPaperPauseReason(scan.auto_paper_pause_reason)
         setSelected(current => scan.opportunities.find(item => item.symbol === current?.symbol) ?? scan.opportunities[0] ?? null)
       })],
       ['paper journal', api.trades().then(setTrades)],
@@ -298,6 +301,7 @@ function App() {
         <div className="page-content">
           {error && <div className="error-banner"><CircleHelp size={17}/><div><b>One or more dashboard services could not be reached.</b> {error} Verify the API connection; no signals are being fabricated.</div><button onClick={() => void refresh(true)}><RefreshCw size={14}/> Retry</button></div>}
           {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
+          {autoPaperPauseReason && <div className="auto-pause-banner" role="status"><ShieldCheck size={17}/><span>{autoPaperPauseReason}</span></div>}
           {tab === 'Overview' || tab === 'Watchlist' ? <>
             <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot"/> {new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date()).toUpperCase()} <span className="market-open">NSE · INDICATIVE DATA</span></div><h1>{tab === 'Watchlist' ? 'Market watchlist' : 'IntradayPilot, at a glance'} <span className="wave">✳</span></h1><p className="welcome-sub">{tab === 'Watchlist' ? 'Track the liquid names in your intraday universe.' : 'Your market, scanned and in focus.'} <span className="paper-pill"><ShieldCheck size={12}/> PAPER MODE</span></p></div><button className="refresh-button" onClick={() => void refresh(true)} disabled={refreshing}><RefreshCw size={14} className={refreshing ? 'spin' : ''}/>{refreshing ? 'Refreshing' : 'Refresh data'}<span className="refresh-divider"/><span>{time(overview?.updated_at)}</span></button></div>
             <section className="market-strip">
@@ -330,7 +334,7 @@ function App() {
                 <div className="chart-legend"><span><i className="legend-candle"/>Price</span><span><i className="legend-volume"/>Volume</span><span><i className="legend-ema"/>EMA20</span><span><i className="legend-ema50"/>EMA50</span><span><i className="legend-ema100"/>EMA100</span><span><i className="legend-ema200"/>EMA200</span><span><i className="legend-vwap"/>VWAP</span></div>
                 <div className="setup-levels"><div><span>ENTRY ZONE</span><b>{selected?.signal.entry_low ? `${money(selected.signal.entry_low)} – ${money(selected.signal.entry_high)}` : '—'}</b></div><div><span>STOP LOSS</span><b className="level-stop">{money(selected?.signal.stop_loss)}</b></div><div><span>TARGETS 1 / 2 / 3</span><b className="level-target">{selected?.signal.targets.length ? selected.signal.targets.map(level => money(level)).join(' / ') : '—'}</b></div><div><span>RISK / REWARD (T2)</span><b>{selected?.signal.risk_reward ? `1 : ${selected.signal.risk_reward}` : '—'}</b></div></div>
                 <div className="setup-reason"><span className="reason-icon"><Sparkles size={13}/></span><p>{selected?.signal.reason ?? 'Select a stock for setup analysis.'}</p></div>
-                <div className="setup-probability"><div><span>HISTORICAL WIN FREQUENCY</span><b>{selected?.signal.probability == null ? 'Not enough evidence' : `${(selected.signal.probability * 100).toFixed(0)}%`}</b></div><span>{selected?.signal.sample_size ?? 0} comparable setups · raw frequency, not calibrated</span></div>
+                <div className="setup-probability"><div><span>HISTORICAL WIN FREQUENCY</span><b>{selected?.signal.probability == null ? 'Not enough evidence' : `${(selected.signal.probability * 100).toFixed(0)}%`}</b></div><span>{selected?.signal.sample_size ?? 0} comparable setups · raw frequency, not calibrated{selected?.signal.expected_net_pnl_inr != null ? ` · conservative estimated net EV ${money(selected.signal.expected_net_pnl_inr)}` : ''}</span></div>
                 <div className="setup-actions"><button className="paper-accept" disabled={!selected?.signal.enabled} onClick={() => selected && void acceptTrade(selected)}><Plus size={15}/> Accept paper trade</button><span><ShieldCheck size={13}/> No real order will be placed</span></div>
                 {selected && <div className="risk-note">Size: {selected.signal.quantity ? `${selected.signal.quantity} shares` : '—'} · Max risk: {money(selected.signal.max_risk_inr, 0)}</div>}
               </aside>
@@ -340,7 +344,7 @@ function App() {
               <div className="panel"><div className="panel-heading"><div><h3>Paper journal</h3><p>Your decisions, tracked without risk</p></div><button className="text-button" onClick={() => setTab('Paper journal')}>View all <ArrowUpRight size={14}/></button></div>{trades.length ? <div className="journal-list">{trades.slice(0, 3).map(trade => <div className="journal-row" key={trade.id}><div className={`mini-direction ${trade.direction.toLowerCase()}`}>{trade.direction === 'BUY' ? <ArrowUpRight size={14}/> : <ArrowDownRight size={14}/>}</div><div className="journal-name"><b>{trade.symbol.replace('.NS', '')}</b><span>{trade.is_automatic ? 'AUTO · ' : ''}{trade.direction} · {trade.quantity} shares</span></div><div className="journal-result"><b className={trade.pnl == null ? '' : trade.pnl >= 0 ? 'positive' : 'negative'}>{trade.pnl == null ? 'Open' : money(trade.pnl, 0)}</b><span>{trade.status === 'open' ? <button className="close-trade" onClick={() => void closeTrade(trade)}>Close</button> : trade.status}</span></div></div>)}</div> : <div className="journal-empty"><span>No paper trades yet.</span><span>Accept an enabled signal or enable automatic paper mode in Settings.</span></div>}<div className="journal-footer"><span>Closed trades</span><b>{performance?.closed_trades ?? 0}</b><span>Win rate</span><b>{performance?.win_rate == null ? '—' : `${(performance.win_rate * 100).toFixed(0)}%`}</b><span>Net P&L</span><b className={(performance?.net_pnl ?? 0) >= 0 ? 'positive' : 'negative'}>{money(performance?.net_pnl, 0)}</b></div></div>
             </section>
             <footer className="disclaimer"><ShieldCheck size={14}/><span>Decision support only. Probabilities are historical frequencies, not guarantees. Paper stops/targets are checked on completed provider bars while this app is active; no broker execution or guaranteed fills.</span><button>Read risk disclosure <ExternalLink size={12}/></button></footer>
-          </> : tab === 'Paper journal' ? <JournalPage trades={trades} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Model health' ? <EvaluationPage evaluation={evaluation} review={strategyReview} reviewError={strategyReviewError}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
+          </> : tab === 'Paper journal' ? <JournalPage trades={trades} onClose={closeTrade}/> : tab === 'Backtest' ? <BacktestPage symbols={universe.map(item => item.symbol)} initialCapital={settings?.paper_capital_inr ?? 100_000} initialRisk={settings?.paper_risk_percent ?? 0.5}/> : tab === 'Model health' ? <EvaluationPage evaluation={evaluation} review={strategyReview} reviewError={strategyReviewError} opportunities={opportunities}/> : tab === 'Settings' ? <SettingsPage settings={settings} onSave={async value => { const updated = await api.saveSettings(value); setSettings(updated); await refresh(); setNotice('Personal risk settings saved.'); window.setTimeout(() => setNotice(''), 3000) }}/> : <PlaceholderPage tab={tab}/>}
         </div>
       </main>
     </div>
@@ -514,7 +518,12 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
   return <div className="metric-card"><div className="metric-label">{label}<span>{icon}</span></div><b>{value}</b><small>Paper performance only</small></div>
 }
 
-function EvaluationPage({ evaluation, review, reviewError }: { evaluation: PaperEvaluation | null; review: StrategyReview | null; reviewError: string }) {
+function EvaluationPage({ evaluation, review, reviewError, opportunities }: {
+  evaluation: PaperEvaluation | null
+  review: StrategyReview | null
+  reviewError: string
+  opportunities: Opportunity[]
+}) {
   const dates = evaluation?.date_span
   const metric = (title: string, description: string, data: PaperEvaluationMetric) => (
     <section className="evaluation-card" key={title}>
@@ -536,7 +545,7 @@ function EvaluationPage({ evaluation, review, reviewError }: { evaluation: Paper
   return <div className="evaluation-page">
     <div className="page-subheader"><div><div className="eyebrow"><span className="eyebrow-dot"/> RULE EVALUATION</div><h1>Model health</h1><p className="welcome-sub">See what happened after the fixed rules recorded a setup—not a prediction of what happens next.</p></div></div>
     <section className="evaluation-intro">
-      <div><b>This is evidence, not machine learning</b><p>The app does not train itself or change its rules. It records observations during authenticated scans and evaluates them against later five-minute provider bars. These account-specific observations are separate from the historical examples used by the live signal's 30-example eligibility check.</p></div>
+      <div><b>This is evidence, not machine learning</b><p>The app does not train itself or change its rules. It records directional observations during authenticated scans and evaluates them against later five-minute provider bars. Resolved BUY/SELL observations now feed the same-stock, same-direction 30-example eligibility check.</p></div>
       <div className="evaluation-meta"><span>Strategy <b>{evaluation?.strategy_version ?? '—'}</b></span><span>Observation window <b>up to 12 bars · same session</b></span><span>Period <b>{dates?.start ? new Date(dates.start).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'No observations'} – {dates?.end ? new Date(dates.end).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—'}</b></span></div>
     </section>
     <section className="evaluation-counts" aria-label="Observation counts">
@@ -545,6 +554,30 @@ function EvaluationPage({ evaluation, review, reviewError }: { evaluation: Paper
       <div><span>WAIT CHECKS</span><b>{evaluation?.wait_observations ?? 0}</b></div>
       <div><span>STILL PENDING</span><b>{evaluation?.pending_observations ?? 0}</b></div>
       <div><span>UNKNOWN / DATA GAP</span><b>{evaluation?.unknown_observations ?? 0}</b></div>
+    </section>
+    <section className="sample-progress">
+      <div className="evaluation-section-title">
+        <h2>30-example eligibility progress</h2>
+        <p>Per stock and direction · only resolved BUY/SELL outcomes count</p>
+      </div>
+      {opportunities.length
+        ? <div className="sample-progress-list">{opportunities.map(item => (
+          <article className="sample-progress-row" key={item.symbol}>
+            <b>{item.symbol.replace('.NS', '')}</b>
+            {(['BUY', 'SELL'] as const).map(direction => {
+              const count = item.historical_samples[direction] ?? 0
+              const remaining = Math.max(0, 30 - count)
+              return <div className="sample-progress-direction" key={direction}>
+                <span>{direction}</span>
+                <progress value={Math.min(count, 30)} max={30} aria-label={`${item.symbol} ${direction}: ${count} of 30 resolved examples`}/>
+                <b>{Math.min(count, 30)}/30</b>
+                <small>{remaining ? `${remaining} more` : 'sample met'}</small>
+              </div>
+            })}
+          </article>
+        ))}</div>
+        : <div className="strategy-review-empty">Progress appears after a market scan. Keep the app signed in and open during market hours to record and resolve directional observations.</div>}
+      <p className="sample-progress-note">Only completed outcomes from earlier scans count; WAIT diagnostics, pending outcomes, and unknown data do not. Counts refresh with the market scan and are private to your account. Reaching 30 is necessary, not a profit guarantee; the fee-aware expectancy filter still applies.</p>
     </section>
     <div className="evaluation-section-title"><h2>Outcome comparison</h2><p>BUY/SELL evaluates recorded calls. WAIT is hypothetical and never counts as a paper trade.</p></div>
     <div className="evaluation-grid">
@@ -558,7 +591,7 @@ function EvaluationPage({ evaluation, review, reviewError }: { evaluation: Paper
       <div><p><b>Target-first rate</b> is target hits divided by all resolved outcomes, including timeouts. The separate rate excluding timeouts compares only cases where target or stop was reached.</p>
       <p><b>R (risk unit)</b> is the distance between the recorded entry and stop. For example, +1.5R means the hypothetical result was 1.5 times that initial risk; negative R means a loss.</p>
       <p><b>Timed out</b> means neither level was reached in the evaluation window; its result is measured at the window's last close. <b>Unknown</b> means provider data was incomplete, so it is not included in rates or expectancy.</p></div>
-      <p className="evaluation-caution">Small samples can be misleading. These are per-account observations collected only while the signed-in app is active; they are not independent validation, live fills, or a guarantee of future performance. WAIT scenarios stay separate from journal P&amp;L and do not increase the historical sample count used to enable live paper setups.</p>
+      <p className="evaluation-caution">Small samples can be misleading. These are per-account observations collected only while the signed-in app is active; they are not independent validation, live fills, or a guarantee of future performance. WAIT scenarios stay separate from journal P&amp;L and do not count toward directional setup eligibility.</p>
     </section>
   </div>
 }
@@ -701,7 +734,7 @@ function EquityCurve({ values }: { values: BacktestResult['equity_curve'] }) {
 
 function PlaceholderPage({ tab }: { tab: Tab }) {
   if (tab === 'Model health') {
-    return <div className="coming-soon model-health-page"><div className="coming-icon"><Activity size={24}/></div><div className="eyebrow"><span className="eyebrow-dot"/> SIGNAL TRANSPARENCY</div><h1>Model health</h1><p>This MVP does not train or deploy a machine-learning model. Live BUY/SELL candidates come from fixed EMA, VWAP, RSI, and multi-timeframe rules.</p><div className="model-health-grid"><section><b>What produces a direction?</b><span>BUY/SELL requires fresh completed five-minute bars, regular NSE market hours, aligned EMA20/EMA50 and VWAP, RSI confirmation, and matching 15-minute trend.</span></section><section><b>What does the percentage mean?</b><span>It is the raw target-before-stop frequency for prior matching setups—not model confidence or calibrated accuracy. It is withheld until at least 30 resolved examples exist.</span></section><section><b>When is a signal tradable in paper mode?</b><span>Only when the sample threshold, data-quality checks, and configured risk-based position sizing all pass. Otherwise the setup remains WAIT.</span></section><section><b>How should accuracy be validated?</b><span>Use out-of-sample, walk-forward results with realistic costs and enough trades. The current fixed-rule backtest is not an ML training or validation report.</span></section></div><div className="coming-note"><ShieldCheck size={16}/><span>No accuracy claim is made until a model is trained, calibrated, and evaluated on unseen data.</span></div></div>
+    return <div className="coming-soon model-health-page"><div className="coming-icon"><Activity size={24}/></div><div className="eyebrow"><span className="eyebrow-dot"/> SIGNAL TRANSPARENCY</div><h1>Model health</h1><p>This MVP does not train or deploy a machine-learning model. Live BUY/SELL candidates come from fixed EMA, VWAP, RSI, and multi-timeframe rules.</p><div className="model-health-grid"><section><b>What produces a direction?</b><span>BUY/SELL requires fresh completed five-minute bars, regular NSE market hours, aligned EMA20/EMA50 and VWAP, RSI confirmation, and matching 15-minute trend.</span></section><section><b>What does the percentage mean?</b><span>It is the raw target-before-stop frequency for prior matching setups—not model confidence or calibrated accuracy. It is withheld until at least 30 resolved examples exist.</span></section><section><b>When is a signal tradable in paper mode?</b><span>Only when the sample threshold, positive conservative expectancy after estimated charges, data-quality checks, and configured risk-based position sizing all pass. Otherwise the setup remains WAIT.</span></section><section><b>How should accuracy be validated?</b><span>Use out-of-sample, walk-forward results with realistic costs and enough trades. The current fixed-rule backtest is not an ML training or validation report.</span></section></div><div className="coming-note"><ShieldCheck size={16}/><span>No accuracy claim is made until a model is trained, calibrated, and evaluated on unseen data.</span></div></div>
   }
   return <div className="coming-soon"><div className="coming-icon"><SlidersHorizontal size={24}/></div><div className="eyebrow"><span className="eyebrow-dot"/> MVP ROADMAP</div><h1>{tab}</h1><p>No trained or calibrated machine-learning model is shipped in this MVP. Probabilities are withheld until enough historical analogues are available.</p><div className="roadmap-tag"><Clock3 size={14}/> Not yet implemented</div><div className="coming-note"><ShieldCheck size={16}/><span>Nothing is simulated or presented as completed performance. This section will become available when its data and validation requirements are met.</span></div><a href="/api/docs" target="_blank" rel="noreferrer">Explore the API documentation <ExternalLink size={14}/></a></div>
 }

@@ -598,7 +598,7 @@ def test_insufficient_sample_does_not_report_arbitrary_probability():
     assert result.signal.enabled is False
 
 
-def test_opted_in_auto_mode_can_use_directional_candidate_below_sample_threshold(monkeypatch):
+def test_directional_candidate_waits_for_resolved_account_observations(monkeypatch):
     import app.services.analysis as analysis
 
     original_add_indicators = analysis.add_indicators
@@ -620,15 +620,121 @@ def test_opted_in_auto_mode_can_use_directional_candidate_below_sample_threshold
         "5m": "Bullish", "15m": "Bullish", "30m": "Bullish", "1h": "Bullish", "1d": "Bullish",
     })
     monkeypatch.setattr(analysis, "entry_window_is_open", lambda now=None: True)
-    monkeypatch.setattr(analysis, "_historical_probability", lambda frame, direction: (None, 7))
+    result = analyze(
+        "TEST.NS", "Test", sample_bars(),
+        historical_outcomes={"BUY": ["win"] * 4 + ["loss"] * 3},
+    )
 
-    result = analyze("TEST.NS", "Test", sample_bars(), allow_low_sample_candidate=True)
+    assert result.signal.direction == "BUY"
+    assert result.signal.enabled is False
+    assert result.signal.probability is None
+    assert result.signal.sample_size == 7
+    assert "at least 30 are required" in result.signal.reason
+    assert result.historical_samples == {"BUY": 7, "SELL": 0}
+
+
+def test_candidate_requires_positive_conservative_expectancy_after_estimated_charges(monkeypatch):
+    import app.services.analysis as analysis
+
+    original_add_indicators = analysis.add_indicators
+
+    def candidate_indicators(frame):
+        enriched = original_add_indicators(frame)
+        latest = enriched.index[-1]
+        price = float(enriched.at[latest, "Close"])
+        enriched.at[latest, "EMA20"] = price - 1
+        enriched.at[latest, "EMA50"] = price - 2
+        enriched.at[latest, "VWAP"] = price - 3
+        enriched.at[latest, "RSI"] = 60
+        enriched.at[latest, "ATR"] = 1
+        enriched.at[latest, "RVOL"] = 2
+        return enriched
+
+    monkeypatch.setattr(analysis, "add_indicators", candidate_indicators)
+    monkeypatch.setattr(analysis, "timeframe_trends", lambda frame: {
+        "5m": "Bullish", "15m": "Bullish", "30m": "Bullish", "1h": "Bullish", "1d": "Bullish",
+    })
+    monkeypatch.setattr(analysis, "entry_window_is_open", lambda now=None: True)
+    result = analyze(
+        "TEST.NS", "Test", sample_bars(),
+        historical_outcomes={"BUY": ["win"] * 15 + ["loss"] * 15},
+    )
+
+    assert result.signal.direction == "BUY"
+    assert result.signal.enabled is False
+    assert result.signal.expected_net_pnl_inr is not None
+    assert result.signal.expected_net_pnl_inr <= 0
+    assert "not positive after estimated Groww charges" in result.signal.reason
+
+
+def test_candidate_with_strong_history_passes_fee_aware_gate(monkeypatch):
+    import app.services.analysis as analysis
+
+    original_add_indicators = analysis.add_indicators
+
+    def candidate_indicators(frame):
+        enriched = original_add_indicators(frame)
+        latest = enriched.index[-1]
+        price = float(enriched.at[latest, "Close"])
+        enriched.at[latest, "EMA20"] = price - 1
+        enriched.at[latest, "EMA50"] = price - 2
+        enriched.at[latest, "VWAP"] = price - 3
+        enriched.at[latest, "RSI"] = 60
+        enriched.at[latest, "ATR"] = 1
+        enriched.at[latest, "RVOL"] = 2
+        return enriched
+
+    monkeypatch.setattr(analysis, "add_indicators", candidate_indicators)
+    monkeypatch.setattr(analysis, "timeframe_trends", lambda frame: {
+        "5m": "Bullish", "15m": "Bullish", "30m": "Bullish", "1h": "Bullish", "1d": "Bullish",
+    })
+    monkeypatch.setattr(analysis, "entry_window_is_open", lambda now=None: True)
+    result = analyze(
+        "TEST.NS", "Test", sample_bars(),
+        historical_outcomes={"BUY": ["win"] * 27 + ["loss"] * 3},
+    )
 
     assert result.signal.direction == "BUY"
     assert result.signal.enabled is True
-    assert result.signal.probability is None
-    assert result.signal.sample_size == 7
-    assert "Historical frequency unavailable" in result.signal.reason
+    assert result.signal.expected_net_pnl_inr is not None
+    assert result.signal.expected_net_pnl_inr > 0
+
+
+def test_disabled_directional_candidate_is_still_recorded_for_shadow_learning(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.services.analysis as analysis
+    from app.services.evaluation import make_observation
+
+    original_add_indicators = analysis.add_indicators
+
+    def candidate_indicators(frame):
+        enriched = original_add_indicators(frame)
+        latest = enriched.index[-1]
+        price = float(enriched.at[latest, "Close"])
+        enriched.at[latest, "EMA20"] = price - 1
+        enriched.at[latest, "EMA50"] = price - 2
+        enriched.at[latest, "VWAP"] = price - 3
+        enriched.at[latest, "RSI"] = 60
+        enriched.at[latest, "ATR"] = 1
+        enriched.at[latest, "RVOL"] = 2
+        return enriched
+
+    monkeypatch.setattr(analysis, "add_indicators", candidate_indicators)
+    monkeypatch.setattr(analysis, "timeframe_trends", lambda frame: {
+        "5m": "Bullish", "15m": "Bullish", "30m": "Bullish", "1h": "Bullish", "1d": "Bullish",
+    })
+    monkeypatch.setattr(analysis, "entry_window_is_open", lambda now=None: True)
+
+    result = analyze("TEST.NS", "Test", sample_bars())
+    observation = make_observation("TEST.NS", result, sample_bars())
+
+    assert result.signal.direction == "BUY"
+    assert result.signal.enabled is False
+    assert observation is not None
+    assert observation["direction"] == "BUY"
+    assert observation["stop_loss"] is not None
+    assert observation["target_price"] is not None
 
 
 def test_fresh_opportunity_score_stays_within_documented_scale(monkeypatch):
@@ -750,6 +856,66 @@ def test_auto_selection_picks_highest_scored_candidate():
 
     assert _select_automatic_candidate([lower, higher]) is higher
     assert _select_automatic_candidate([]) is None
+
+
+def test_automatic_pause_triggers_after_three_same_day_net_losses():
+    from zoneinfo import ZoneInfo
+
+    from app.main import _automatic_pause_reason
+
+    now = datetime(2026, 10, 5, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    trades = [
+        {"status": "stop", "pnl": -20, "closed_at": (now - timedelta(minutes=10)).isoformat()},
+        {"status": "stop", "pnl": -5, "closed_at": (now - timedelta(minutes=20)).isoformat()},
+        {"status": "manual", "pnl": -1, "closed_at": (now - timedelta(minutes=30)).isoformat()},
+    ]
+
+    assert "realized automatic net P&L" in _automatic_pause_reason(trades[:2], now)
+    assert "realized automatic net P&L" in _automatic_pause_reason([trades[0]], now)
+    profitable_start = {
+        "status": "target", "pnl": 100,
+        "closed_at": (now - timedelta(minutes=40)).isoformat(),
+    }
+    assert "3 consecutive net-loss trades" in _automatic_pause_reason(
+        [*trades, profitable_start], now,
+    )
+    assert _automatic_pause_reason([
+        *trades[:2],
+        profitable_start,
+    ], now) is None
+    assert _automatic_pause_reason([
+        *trades[:2],
+        profitable_start,
+        {"status": "target", "pnl": 1, "closed_at": (now - timedelta(minutes=30)).isoformat()},
+    ], now) is None
+    assert _automatic_pause_reason([
+        *trades[:2],
+        profitable_start,
+        {"status": "stop", "pnl": -1, "closed_at": (now - timedelta(days=1)).isoformat()},
+    ], now) is None
+
+
+def test_historical_examples_count_only_resolved_episode_starts():
+    from app.main import _resolved_directional_examples
+
+    start = pd.Timestamp("2026-10-05T04:00:00Z")
+    observations = [
+        {"symbol": "TEST.NS", "direction": "BUY", "outcome": "win", "bar_time": start.isoformat()},
+        {"symbol": "TEST.NS", "direction": "BUY", "outcome": "loss",
+         "bar_time": (start + timedelta(minutes=5)).isoformat()},
+        {"symbol": "TEST.NS", "direction": "WAIT", "outcome": None,
+         "bar_time": (start + timedelta(minutes=10)).isoformat()},
+        {"symbol": "TEST.NS", "direction": "BUY", "outcome": "loss",
+         "bar_time": (start + timedelta(minutes=15)).isoformat()},
+        {"symbol": "TEST.NS", "direction": "SELL", "outcome": None,
+         "bar_time": (start + timedelta(minutes=20)).isoformat()},
+        {"symbol": "TEST.NS", "direction": "SELL", "outcome": "win",
+         "bar_time": (start + timedelta(minutes=25)).isoformat()},
+    ]
+
+    assert _resolved_directional_examples(observations) == {
+        "TEST.NS": {"BUY": ["win", "loss"], "SELL": []},
+    }
 
 
 def test_backtest_runs_fixed_rule_with_explicit_provider_bars(monkeypatch):

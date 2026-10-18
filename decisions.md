@@ -46,7 +46,7 @@ This is a record of meaningful product and engineering choices made while buildi
 | Decision | Reason |
 | --- | --- |
 | Keep automatic entries off by default and expose an explicit per-user Settings opt-in. | Paper positions should never appear without the account holder knowingly choosing automation. |
-| Permit technically valid, adequately fresh BUY/SELL candidates below 30 historical examples when the user opts in, while leaving frequency/probability null. | The 30-example threshold controls whether a historical frequency is reportable; coupling it to entry eligibility prevented the simulator from collecting its own outcomes. The app must not invent confidence for small samples. |
+| Permit technically valid, adequately fresh BUY/SELL candidates below 30 historical examples when the user opts in, while leaving frequency/probability null. | Historical decision, superseded on 2026-10-18: candidate outcomes are now collected in disabled shadow mode, and all entries require the per-account sample and fee-aware eligibility gates. |
 | Keep market-hours, completed/fresh-data, position-sizing, per-trade risk, and daily-allocation guards for automatic entries. | Automation should not bypass the same safety checks as manual paper positions. |
 | Initially limit automatic positions to one open paper position per stock, enforce with a settings-row lock and database trigger, and deduplicate by user/stock/signal-bar/strategy. | Client checks alone can race across simultaneous refreshes; database enforcement provides a final guard and stable idempotency. Existing manual positions in that stock also prevent an automatic overlap. |
 | Use the existing authenticated 60-second watchlist scan and bar-based exit monitor; do not add a public endpoint, service-role key, cron, or broker integration. | This reuses current user-scoped data access and explicitly limits operation to when the signed-in app is active. |
@@ -84,3 +84,12 @@ This is a record of meaningful product and engineering choices made while buildi
 | Put an accessible sun/moon toggle in the top bar and remember the preference in local storage. | The control is easy to find, exposes its state to assistive technology, and persists across reloads without adding account-specific settings or database schema. |
 | Scope dark-theme styles to the app shell's `data-theme` attribute instead of replacing the existing light theme. | The current light appearance remains unchanged by default; narrowly scoped overrides reduce risk to existing styling. |
 | Pass the theme state into the chart and update chart colors when it changes. | The canvas-based chart does not inherit CSS colors, so it must be explicitly redrawn to avoid a bright chart panel inside the dark UI. |
+
+## 2026-10-18 — Per-account setup evidence and eligibility
+
+| Decision | Reason |
+| --- | --- |
+| Use resolved, same-user/symbol/direction observation outcomes for the 30-example eligibility gate instead of provider-history pattern counts. | This directly connects shadow observations to paper eligibility and makes progress visible by stock and side. |
+| Count only the first resolved target/stop outcome in each contiguous same-direction five-minute signal episode. | Consecutive observations in one sustained signal are correlated and should not be presented as independent examples. WAIT, pending, timeout, and unknown outcomes do not count. |
+| Preserve technically valid but ineligible directional candidates as disabled BUY/SELL shadow observations. | The system must record their eventual outcomes to learn a history without placing a trade while evidence is insufficient. |
+| Show BUY/SELL sample progress per stock on Model health; keep the cost-aware confidence-bound gate and daily paper loss circuit breaker. | Users need to see what the threshold means and whether each side has enough evidence. Reaching 30 remains necessary, not proof of profitability. |

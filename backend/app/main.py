@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -26,6 +26,8 @@ from app.services.supabase import rest_request
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+AUTO_PAPER_LOSS_STREAK_LIMIT = 3
+INDIA = ZoneInfo("Asia/Kolkata")
 
 app = FastAPI(
     title="IntradayPilot API",
@@ -176,6 +178,14 @@ def market_overview() -> Overview:
 @app.get("/api/opportunities", response_model=OpportunitiesResponse)
 async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> OpportunitiesResponse:
     settings = await _settings_with_allocation(user)
+    historical_rows = await _fetch_all_rows(
+        "signal_observations",
+        user,
+        select="symbol,direction,outcome,bar_time",
+        order="bar_time.asc",
+        filters={"strategy_version": f"eq.{STRATEGY_VERSION}"},
+    )
+    outcomes_by_symbol = _resolved_directional_examples(historical_rows)
     open_trades = await rest_request(
         "GET", "paper_trades", user,
         query={
@@ -198,7 +208,7 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
                 capital=settings.paper_capital_inr,
                 risk_percent=settings.paper_risk_percent,
                 daily_allocation_remaining=settings.daily_allocation_remaining_inr,
-                allow_low_sample_candidate=settings.auto_paper_enabled,
+                historical_outcomes=outcomes_by_symbol.get(symbol, {}),
             )
             completed = frame.loc[
                 frame.index + pd.Timedelta(minutes=5) <= pd.Timestamp.now(tz="UTC")
@@ -221,11 +231,123 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
                       "quality": "unavailable", "message": "Data unavailable — signal disabled."},
             ))
     rows.sort(key=lambda item: (item.data.quality == "good", item.opportunity_score or 0), reverse=True)
+    pause_reason = (
+        await _automatic_paper_pause_reason(user)
+        if settings.auto_paper_enabled else None
+    )
     selected_candidate = _select_automatic_candidate(automatic_candidates)
-    if settings.auto_paper_enabled and not open_trades and selected_candidate:
+    if settings.auto_paper_enabled and not pause_reason and not open_trades and selected_candidate:
         selected, selected_frame = selected_candidate
         await _create_automatic_paper_trade(user, selected, selected_frame, open_trades)
-    return OpportunitiesResponse(opportunities=rows, updated_at=datetime.now(timezone.utc))
+    return OpportunitiesResponse(
+        opportunities=rows,
+        updated_at=datetime.now(timezone.utc),
+        auto_paper_pause_reason=pause_reason,
+    )
+
+
+def _resolved_directional_examples(
+    observations: list[dict[str, Any]],
+) -> dict[str, dict[str, list[str]]]:
+    """Count one resolved outcome at the start of each contiguous signal episode."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in observations:
+        symbol = row.get("symbol")
+        if isinstance(symbol, str):
+            grouped.setdefault(symbol, []).append(row)
+
+    result: dict[str, dict[str, list[str]]] = {}
+    for symbol, rows in grouped.items():
+        rows.sort(key=lambda row: pd.Timestamp(row["bar_time"]))
+        first_in_episode: dict[str, Any] | None = None
+        previous_time: pd.Timestamp | None = None
+        previous_direction: str | None = None
+
+        def record_episode() -> None:
+            if first_in_episode is None:
+                return
+            direction = first_in_episode.get("direction")
+            outcome = first_in_episode.get("outcome")
+            if direction in ("BUY", "SELL") and outcome in ("win", "loss"):
+                result.setdefault(symbol, {"BUY": [], "SELL": []})[direction].append(outcome)
+
+        for row in rows:
+            current_time = pd.Timestamp(row["bar_time"])
+            if current_time.tzinfo is None:
+                current_time = current_time.tz_localize("UTC")
+            direction = row.get("direction")
+            local_date = current_time.tz_convert(INDIA).date()
+            previous_date = (
+                previous_time.tz_convert(INDIA).date()
+                if previous_time is not None else None
+            )
+            continues = (
+                direction in ("BUY", "SELL")
+                and direction == previous_direction
+                and previous_time is not None
+                and current_time - previous_time == timedelta(minutes=5)
+                and local_date == previous_date
+            )
+            if not continues:
+                record_episode()
+                first_in_episode = row if direction in ("BUY", "SELL") else None
+            previous_time = current_time
+            previous_direction = direction
+        record_episode()
+    return result
+
+
+def _automatic_pause_reason(
+    trades: list[dict[str, Any]],
+    now: datetime | None = None,
+) -> str | None:
+    india_now = (now or datetime.now(timezone.utc)).astimezone(INDIA)
+    todays_trades = []
+    for trade in trades:
+        if trade.get("status") == "open":
+            continue
+        closed_at = trade.get("closed_at")
+        pnl = trade.get("pnl")
+        if closed_at is None or pnl is None:
+            continue
+        timestamp = pd.Timestamp(closed_at)
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.tz_localize("UTC")
+        if timestamp.tz_convert(INDIA).date() == india_now.date():
+            todays_trades.append((timestamp, float(pnl)))
+
+    todays_trades.sort(key=lambda item: item[0], reverse=True)
+    recent = todays_trades[:AUTO_PAPER_LOSS_STREAK_LIMIT]
+    daily_net_pnl = sum(pnl for _, pnl in todays_trades)
+    if todays_trades and daily_net_pnl <= 0:
+        return (
+            f"Automatic paper entries paused for today because realized automatic net P&L "
+            f"is ₹{daily_net_pnl:.2f}. The pause resets on the next India trading day."
+        )
+    if len(recent) == AUTO_PAPER_LOSS_STREAK_LIMIT and all(pnl < 0 for _, pnl in recent):
+        return (
+            f"Automatic paper entries paused for today after {AUTO_PAPER_LOSS_STREAK_LIMIT} "
+            "consecutive net-loss trades. The pause resets on the next India trading day."
+        )
+    return None
+
+
+async def _automatic_paper_pause_reason(user: AuthenticatedUser) -> str | None:
+    india_now = datetime.now(timezone.utc).astimezone(INDIA)
+    start_of_day = india_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    trades = await rest_request(
+        "GET", "paper_trades", user,
+        query={
+            "is_automatic": "eq.true",
+            "strategy_version": f"eq.{STRATEGY_VERSION}",
+            "status": "neq.open",
+            "closed_at": f"gte.{start_of_day.isoformat()}",
+            "select": "status,pnl,closed_at",
+            "order": "closed_at.desc",
+            "limit": "10000",
+        },
+    )
+    return _automatic_pause_reason(trades, india_now)
 
 
 def _select_automatic_candidate(
@@ -483,6 +605,7 @@ async def _fetch_all_rows(
     *,
     select: str,
     order: str,
+    filters: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     page_size = 500
     rows: list[dict[str, Any]] = []
@@ -491,6 +614,7 @@ async def _fetch_all_rows(
         page = await rest_request(
             "GET", resource, user,
             query={
+                **(filters or {}),
                 "select": select,
                 "order": order,
                 "limit": str(page_size),

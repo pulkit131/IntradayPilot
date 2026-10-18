@@ -7,6 +7,7 @@ from app.config import get_settings
 from app.indicators.technical import add_indicators, latest_indicators
 from app.providers.yahoo import SOURCE
 from app.schemas import DataStatus, Opportunity, Signal
+from app.services.brokerage import estimate_groww_intraday_charges
 from app.services.risk import calculate_position_size
 
 
@@ -54,55 +55,32 @@ def data_status(index: datetime | None, bars: int) -> DataStatus:
     )
 
 
-def _historical_probability(frame: pd.DataFrame, direction: str) -> tuple[float | None, int]:
-    """Estimate target-before-stop frequency from prior occurrences of the same setup.
+def _wilson_lower_bound(probability: float, samples: int) -> float:
+    """Return a conservative two-sided 95% Wilson lower bound for a binomial rate."""
+    z = 1.96
+    successes = round(probability * samples)
+    denominator = 1 + z**2 / samples
+    center = probability + z**2 / (2 * samples)
+    margin = z * ((probability * (1 - probability) / samples + z**2 / (4 * samples**2)) ** 0.5)
+    return max(0.0, (center - margin) / denominator)
 
-    Each historical setup is evaluated on subsequent bars only. A bar crossing both
-    stop and target is counted as a stop (conservative with OHLC-only data).
-    """
-    enriched = add_indicators(frame)
-    close = enriched["Close"]
-    ema20, ema50 = enriched["EMA20"], enriched["EMA50"]
-    rsi, vwap, rvol = enriched["RSI"], enriched["VWAP"], enriched["RVOL"]
-    if direction == "BUY":
-        setup = (close > ema20) & (ema20 > ema50) & (close > vwap) & (rsi.between(52, 72)) & (rvol >= 1)
-    else:
-        setup = (close < ema20) & (ema20 < ema50) & (close < vwap) & (rsi.between(28, 48)) & (rvol >= 1)
-    atr = enriched["ATR"]
-    records: list[int] = []
-    # Sample the beginning of each setup cluster; outcomes use later bars only.
-    starts = setup.fillna(False) & ~setup.shift(1, fill_value=False)
-    for position in range(max(0, len(enriched) - 500), len(enriched) - 13):
-        if not bool(starts.iloc[position]):
-            continue
-        entry = float(close.iloc[position])
-        risk = float(atr.iloc[position]) if pd.notna(atr.iloc[position]) else 0
-        if risk <= 0:
-            continue
-        stop = entry - risk if direction == "BUY" else entry + risk
-        target = entry + 1.5 * risk if direction == "BUY" else entry - 1.5 * risk
-        outcome = 0
-        resolved = False
-        for later in range(position + 1, min(position + 13, len(enriched))):
-            if enriched.index[later].date() != enriched.index[position].date():
-                break
-            bar = enriched.iloc[later]
-            if direction == "BUY":
-                hit_stop, hit_target = float(bar["Low"]) <= stop, float(bar["High"]) >= target
-            else:
-                hit_stop, hit_target = float(bar["High"]) >= stop, float(bar["Low"]) <= target
-            if hit_stop:
-                outcome = 0
-                resolved = True
-                break
-            if hit_target:
-                outcome = 1
-                resolved = True
-                break
-        if resolved:
-            records.append(outcome)
-    count = len(records)
-    return (sum(records) / count if count >= MINIMUM_SAMPLES else None), count
+
+def _expected_net_pnl(
+    probability: float,
+    entry: float,
+    stop: float,
+    target: float,
+    quantity: int,
+    direction: str,
+) -> float:
+    win_gross = abs(target - entry) * quantity
+    loss_gross = abs(entry - stop) * quantity
+    win_charges = estimate_groww_intraday_charges(entry, target, quantity, direction)["total"]
+    loss_charges = estimate_groww_intraday_charges(entry, stop, quantity, direction)["total"]
+    return (
+        probability * (win_gross - win_charges)
+        - (1 - probability) * (loss_gross + loss_charges)
+    )
 
 
 def analyze(
@@ -113,8 +91,13 @@ def analyze(
     capital: float | None = None,
     risk_percent: float | None = None,
     daily_allocation_remaining: float | None = None,
-    allow_low_sample_candidate: bool = False,
+    historical_outcomes: dict[str, list[str]] | None = None,
 ) -> Opportunity:
+    historical_outcomes = historical_outcomes or {}
+    historical_samples = {
+        side: sum(outcome in ("win", "loss") for outcome in historical_outcomes.get(side, []))
+        for side in ("BUY", "SELL")
+    }
     if frame.empty:
         raise ValueError(f"No market data returned for {symbol}")
     now = datetime.now(timezone.utc)
@@ -126,6 +109,7 @@ def analyze(
             indicators={}, timeframe_trend={},
             signal=Signal(direction="WAIT", enabled=False, reason="No completed five-minute bar is available."),
             data=data_status(None, 0),
+            historical_samples=historical_samples,
         )
     enriched = add_indicators(frame)
     row = enriched.iloc[-1]
@@ -149,7 +133,7 @@ def analyze(
         signal = Signal(direction="WAIT", enabled=False, reason=reason)
         trends = {"5m": "Unavailable", "15m": "Unavailable", "30m": "Unavailable", "1h": "Unavailable", "1d": "Unavailable"}
         return Opportunity(symbol=symbol, company=company, price=price, change_percent=round(change, 2),
-                           opportunity_score=None,
+                           opportunity_score=None, historical_samples=historical_samples,
                            indicators=indicators, timeframe_trend=trends, signal=signal, data=data)
 
     ema20, ema50 = indicators["ema20"], indicators["ema50"]
@@ -176,20 +160,23 @@ def analyze(
             f"and RSI at {rsi:.0f}; setup remains subject to live-data and risk checks."
         )
 
-    probability, samples = _historical_probability(enriched.iloc[:-1], direction) if direction != "WAIT" else (None, 0)
-    enabled = direction != "WAIT" and (probability is not None or allow_low_sample_candidate)
-    if direction != "WAIT" and probability is None and not allow_low_sample_candidate:
+    outcomes = [
+        outcome for outcome in historical_outcomes.get(direction, [])
+        if outcome in ("win", "loss")
+    ] if direction != "WAIT" else []
+    samples = len(outcomes)
+    probability = sum(outcome == "win" for outcome in outcomes) / samples if samples >= MINIMUM_SAMPLES else None
+    enabled = direction != "WAIT" and probability is not None
+    if direction != "WAIT" and probability is None:
         reason += f" Only {samples} resolved historical examples; at least {MINIMUM_SAMPLES} are required before a paper setup is enabled."
-        direction = "WAIT"
-    elif direction != "WAIT" and probability is None:
-        reason += f" Historical frequency unavailable: {samples} resolved examples; {MINIMUM_SAMPLES} are required to report it."
     entry_low = entry_high = stop = None
     targets: list[float] = []
     rr = None
     quantity = None
     max_risk = None
     strength = None
-    if enabled:
+    expected_net_pnl = None
+    if direction != "WAIT":
         risk = max(atr, price * 0.001)
         stop = price - risk if direction == "BUY" else price + risk
         targets = [round(price + risk * multiplier * (1 if direction == "BUY" else -1), 2)
@@ -205,11 +192,22 @@ def analyze(
             daily_allocation_remaining=daily_allocation_remaining,
             direction=direction,
         )
-        strength = round(min(95, max(5, probability * 100))) if probability is not None else None
         if quantity < 1:
             enabled = False
-            direction = "WAIT"
             reason = "Position size is below one share within remaining paper risk and daily allocation; signal disabled."
+        elif probability is not None:
+            strength = round(min(95, max(5, probability * 100)))
+            conservative_probability = _wilson_lower_bound(probability, samples)
+            expected_net_pnl = _expected_net_pnl(
+                conservative_probability, price, stop, targets[1], quantity, direction,
+            )
+            if expected_net_pnl <= 0:
+                enabled = False
+                reason = (
+                    "Conservative historical expectancy is not positive after estimated Groww charges "
+                    f"(95% Wilson win-rate bound {conservative_probability:.0%}; "
+                    f"estimated net expectancy ₹{expected_net_pnl:.2f}); signal disabled."
+                )
     return Opportunity(
         symbol=symbol, company=company, price=price, change_percent=round(change, 2),
         opportunity_score=opportunity_score,
@@ -218,8 +216,9 @@ def analyze(
                       entry_high=entry_high, stop_loss=round(stop, 2) if stop is not None else None,
                       targets=targets, risk_reward=rr, probability=probability,
                       sample_size=samples, signal_strength=strength, quantity=quantity,
-                      max_risk_inr=round(max_risk, 2) if max_risk is not None else None),
-        data=data,
+                      max_risk_inr=round(max_risk, 2) if max_risk is not None else None,
+                      expected_net_pnl_inr=round(expected_net_pnl, 2) if expected_net_pnl is not None else None),
+        data=data, historical_samples=historical_samples,
     )
 
 

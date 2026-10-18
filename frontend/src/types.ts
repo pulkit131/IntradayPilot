@@ -28,6 +28,7 @@ export type Signal = {
   signal_strength: number | null
   quantity: number | null
   max_risk_inr: number | null
+  expected_net_pnl_inr: number | null
 }
 
 export type Opportunity = {
@@ -40,6 +41,7 @@ export type Opportunity = {
   timeframe_trend: Record<string, string>
   signal: Signal
   data: DataStatus
+  historical_samples: { BUY: number; SELL: number }
 }
 
 export type Overview = {

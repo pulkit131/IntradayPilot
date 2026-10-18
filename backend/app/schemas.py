@@ -43,6 +43,7 @@ class Signal(BaseModel):
     signal_strength: int | None = None
     quantity: int | None = None
     max_risk_inr: float | None = None
+    expected_net_pnl_inr: float | None = None
 
 
 class Opportunity(BaseModel):
@@ -55,11 +56,13 @@ class Opportunity(BaseModel):
     timeframe_trend: dict[str, str]
     signal: Signal
     data: DataStatus
+    historical_samples: dict[str, int] = Field(default_factory=lambda: {"BUY": 0, "SELL": 0})
 
 
 class OpportunitiesResponse(BaseModel):
     opportunities: list[Opportunity]
     updated_at: datetime
+    auto_paper_pause_reason: str | None = None
 
 
 class PaperTradeCreate(BaseModel):
