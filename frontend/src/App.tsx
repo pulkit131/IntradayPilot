@@ -45,7 +45,7 @@ function App() {
   const [evaluation, setEvaluation] = useState<PaperEvaluation | null>(null)
   const [strategyReview, setStrategyReview] = useState<StrategyReview | null>(null)
   const [strategyReviewError, setStrategyReviewError] = useState('')
-  const [autoPaperPauseReason, setAutoPaperPauseReason] = useState<string | null>(null)
+  const [autoPaperStatus, setAutoPaperStatus] = useState<string | null>(null)
   const [selected, setSelected] = useState<Opportunity | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -77,7 +77,7 @@ function App() {
         setPerformance(null)
         setStrategyReview(null)
         setStrategyReviewError('')
-        setAutoPaperPauseReason(null)
+        setAutoPaperStatus(null)
         setSettings(null)
         setOpportunities([])
         setSelected(null)
@@ -105,7 +105,7 @@ function App() {
       ['market overview', api.overview().then(setOverview)],
       ['signal scan', api.opportunities().then(scan => {
         setOpportunities(scan.opportunities)
-        setAutoPaperPauseReason(scan.auto_paper_pause_reason)
+        setAutoPaperStatus(scan.auto_paper_status ?? scan.auto_paper_pause_reason)
         setSelected(current => scan.opportunities.find(item => item.symbol === current?.symbol) ?? scan.opportunities[0] ?? null)
       })],
       ['paper journal', api.trades().then(setTrades)],
@@ -301,7 +301,7 @@ function App() {
         <div className="page-content">
           {error && <div className="error-banner"><CircleHelp size={17}/><div><b>One or more dashboard services could not be reached.</b> {error} Verify the API connection; no signals are being fabricated.</div><button onClick={() => void refresh(true)}><RefreshCw size={14}/> Retry</button></div>}
           {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice('')}><X size={14}/></button></div>}
-          {autoPaperPauseReason && <div className="auto-pause-banner" role="status"><ShieldCheck size={17}/><span>{autoPaperPauseReason}</span></div>}
+          {autoPaperStatus && <div className="auto-paper-status" role="status"><ShieldCheck size={17}/><span>{autoPaperStatus}</span></div>}
           {tab === 'Overview' || tab === 'Watchlist' ? <>
             <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot"/> {new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date()).toUpperCase()} <span className="market-open">NSE · INDICATIVE DATA</span></div><h1>{tab === 'Watchlist' ? 'Market watchlist' : 'IntradayPilot, at a glance'} <span className="wave">✳</span></h1><p className="welcome-sub">{tab === 'Watchlist' ? 'Track the liquid names in your intraday universe.' : 'Your market, scanned and in focus.'} <span className="paper-pill"><ShieldCheck size={12}/> PAPER MODE</span></p></div><button className="refresh-button" onClick={() => void refresh(true)} disabled={refreshing}><RefreshCw size={14} className={refreshing ? 'spin' : ''}/>{refreshing ? 'Refreshing' : 'Refresh data'}<span className="refresh-divider"/><span>{time(overview?.updated_at)}</span></button></div>
             <section className="market-strip">

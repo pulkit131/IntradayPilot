@@ -63,6 +63,7 @@ class OpportunitiesResponse(BaseModel):
     opportunities: list[Opportunity]
     updated_at: datetime
     auto_paper_pause_reason: str | None = None
+    auto_paper_status: str | None = None
 
 
 class PaperTradeCreate(BaseModel):

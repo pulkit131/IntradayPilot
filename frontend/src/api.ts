@@ -73,7 +73,11 @@ export const api = {
     return response.json() as Promise<RiskSettings>
   },
   overview: () => get<Overview>('/api/overview'),
-  opportunities: () => get<{ opportunities: Opportunity[]; auto_paper_pause_reason: string | null }>('/api/opportunities'),
+  opportunities: () => get<{
+    opportunities: Opportunity[]
+    auto_paper_pause_reason: string | null
+    auto_paper_status: string | null
+  }>('/api/opportunities'),
   universe: () => get<{ symbol: string; company: string }[]>('/api/universe'),
   trades: () => get<PaperTrade[]>('/api/trades'),
   performance: () => get<Performance>('/api/performance'),

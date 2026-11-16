@@ -236,13 +236,36 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
         if settings.auto_paper_enabled else None
     )
     selected_candidate = _select_automatic_candidate(automatic_candidates)
-    if settings.auto_paper_enabled and not pause_reason and not open_trades and selected_candidate:
-        selected, selected_frame = selected_candidate
-        await _create_automatic_paper_trade(user, selected, selected_frame, open_trades)
+    auto_paper_status = None
+    if settings.auto_paper_enabled:
+        if pause_reason:
+            auto_paper_status = pause_reason
+        elif open_trades:
+            auto_paper_status = (
+                "Automatic paper mode is on, but no new trade was opened because one "
+                f"position is already open ({open_trades[0]['symbol']})."
+            )
+        elif selected_candidate is None:
+            auto_paper_status = (
+                "Automatic paper mode is on. No setup passed the sample, conservative "
+                "net-expectancy, data-quality, and risk checks on this scan."
+            )
+        else:
+            selected, selected_frame = selected_candidate
+            created = await _create_automatic_paper_trade(
+                user, selected, selected_frame, open_trades,
+            )
+            auto_paper_status = (
+                f"Automatic paper trade recorded: {selected.signal.direction} {selected.symbol}."
+                if created else
+                f"No new trade was recorded for {selected.symbol}; this signal may already "
+                "have been processed for this bar."
+            )
     return OpportunitiesResponse(
         opportunities=rows,
         updated_at=datetime.now(timezone.utc),
         auto_paper_pause_reason=pause_reason,
+        auto_paper_status=auto_paper_status,
     )
 
 
@@ -353,7 +376,16 @@ async def _automatic_paper_pause_reason(user: AuthenticatedUser) -> str | None:
 def _select_automatic_candidate(
     candidates: list[tuple[Opportunity, pd.DataFrame]],
 ) -> tuple[Opportunity, pd.DataFrame] | None:
-    return max(candidates, key=lambda candidate: candidate[0].opportunity_score or 0, default=None)
+    return max(
+        candidates,
+        key=lambda candidate: (
+            candidate[0].signal.expected_net_pnl_inr
+            if candidate[0].signal.expected_net_pnl_inr is not None else float("-inf"),
+            candidate[0].opportunity_score
+            if candidate[0].opportunity_score is not None else -1,
+        ),
+        default=None,
+    )
 
 
 async def _create_automatic_paper_trade(

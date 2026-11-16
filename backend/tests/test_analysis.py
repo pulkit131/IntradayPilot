@@ -833,16 +833,21 @@ def test_automatic_entry_skips_existing_position_in_another_symbol(monkeypatch):
     assert created is None
 
 
-def test_auto_selection_picks_highest_scored_candidate():
+def test_auto_selection_picks_highest_expected_net_pnl():
     from app.main import _select_automatic_candidate
     from app.schemas import DataStatus, Opportunity, Signal
 
-    def candidate(symbol: str, score: int) -> tuple[Opportunity, pd.DataFrame]:
+    def candidate(
+        symbol: str, score: int, expected_net_pnl: float,
+    ) -> tuple[Opportunity, pd.DataFrame]:
         return (
             Opportunity(
                 symbol=symbol, company=symbol, price=100, change_percent=0,
                 opportunity_score=score, indicators={}, timeframe_trend={},
-                signal=Signal(direction="BUY", enabled=True, reason="Candidate"),
+                signal=Signal(
+                    direction="BUY", enabled=True, reason="Candidate",
+                    expected_net_pnl_inr=expected_net_pnl,
+                ),
                 data=DataStatus(
                     source="test", observed_at=None, freshness_minutes=0,
                     quality="good", message="Fresh",
@@ -851,10 +856,10 @@ def test_auto_selection_picks_highest_scored_candidate():
             sample_bars(),
         )
 
-    lower = candidate("LOW.NS", 45)
-    higher = candidate("HIGH.NS", 83)
+    lower_expectancy = candidate("LOW.NS", 83, 40)
+    higher_expectancy = candidate("HIGH.NS", 45, 80)
 
-    assert _select_automatic_candidate([lower, higher]) is higher
+    assert _select_automatic_candidate([lower_expectancy, higher_expectancy]) is higher_expectancy
     assert _select_automatic_candidate([]) is None
 
 
