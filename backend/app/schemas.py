@@ -46,6 +46,16 @@ class Signal(BaseModel):
     expected_net_pnl_inr: float | None = None
 
 
+class OrderFlowProxy(BaseModel):
+    label: str
+    pressure: str
+    volume_imbalance: float
+    relative_volume: float
+    vwap_deviation_pct: float
+    close_location: float
+    is_proxy: bool = True
+
+
 class Opportunity(BaseModel):
     symbol: str
     company: str
@@ -57,6 +67,7 @@ class Opportunity(BaseModel):
     signal: Signal
     data: DataStatus
     historical_samples: dict[str, int] = Field(default_factory=lambda: {"BUY": 0, "SELL": 0})
+    order_flow_proxy: OrderFlowProxy | None = None
 
 
 class OpportunitiesResponse(BaseModel):
@@ -110,6 +121,7 @@ class UserSettings(BaseModel):
     paper_risk_percent: float
     daily_allocation_inr: float
     auto_paper_enabled: bool = False
+    auto_paper_start_date: str | None = None
     daily_allocation_used_inr: float = 0
     daily_allocation_remaining_inr: float = 0
     trading_day: str

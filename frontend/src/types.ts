@@ -31,6 +31,16 @@ export type Signal = {
   expected_net_pnl_inr: number | null
 }
 
+export type OrderFlowProxy = {
+  label: string
+  pressure: string
+  volume_imbalance: number
+  relative_volume: number
+  vwap_deviation_pct: number
+  close_location: number
+  is_proxy: boolean
+}
+
 export type Opportunity = {
   symbol: string
   company: string
@@ -42,6 +52,7 @@ export type Opportunity = {
   signal: Signal
   data: DataStatus
   historical_samples: { BUY: number; SELL: number }
+  order_flow_proxy: OrderFlowProxy | null
 }
 
 export type Overview = {
@@ -166,5 +177,6 @@ export type RiskSettings = {
   daily_allocation_used_inr: number
   daily_allocation_remaining_inr: number
   auto_paper_enabled: boolean
+  auto_paper_start_date: string | null
   trading_day: string
 }

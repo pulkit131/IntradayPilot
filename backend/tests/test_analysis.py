@@ -35,7 +35,19 @@ def test_indicators_are_computed_without_future_columns():
     assert result.iloc[-1]["ATR"] > 0
 
 
-def test_indicator_features_do_not_change_when_future_bars_are_added():
+def test_volume_flow_proxy_is_calculated_from_existing_ohlcv_bars():
+    from app.indicators.technical import add_indicators, latest_order_flow
+
+    frame = add_indicators(sample_bars(260))
+    result = latest_order_flow(frame)
+
+    assert result["is_proxy"] is True
+    assert result["pressure"] in ("Buying pressure", "Selling pressure", "Neutral / mixed")
+    assert -1 <= result["volume_imbalance"] <= 1
+    assert 0 <= result["close_location"] <= 1
+
+
+def test_indicator_features_do_not_change_when_future_bars_added():
     frame = sample_bars()
     columns = ["EMA20", "EMA50", "EMA100", "EMA200", "RSI", "MACD", "ATR", "VWAP", "RVOL"]
     full = add_indicators(frame)
@@ -900,6 +912,43 @@ def test_automatic_pause_triggers_after_three_same_day_net_losses():
     ], now) is None
 
 
+def test_auto_paper_activation_starts_on_next_weekday_without_backfill():
+    from datetime import timezone
+
+    from app.main import _next_auto_paper_start_date
+
+    friday = datetime(2026, 11, 27, 8, 0, tzinfo=timezone.utc)
+    monday = datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc)
+
+    assert _next_auto_paper_start_date(friday) == "2026-11-30"
+    assert _next_auto_paper_start_date(monday) == "2026-11-24"
+
+
+def test_manual_paper_entry_requires_resolved_30_sample_eligibility():
+    from app.main import _paper_entry_eligibility
+
+    observations = [
+        {
+            "symbol": "TATAMOTORS.NS", "direction": "BUY",
+            "bar_time": (datetime(2026, 10, 5, 4, 0, tzinfo=timezone.utc) + timedelta(minutes=10 * index)).isoformat(),
+            "outcome": "win" if index < 27 else "loss",
+        }
+        for index in range(30)
+    ]
+
+    eligible, reason = _paper_entry_eligibility(
+        observations, "TATAMOTORS.NS", "BUY", 100, 95, 107.5, 10,
+    )
+    assert eligible is True
+    assert "30/30" in reason
+
+    eligible, reason = _paper_entry_eligibility(
+        observations[:7], "TATAMOTORS.NS", "BUY", 100, 95, 107.5, 10,
+    )
+    assert eligible is False
+    assert "7/30" in reason
+
+
 def test_historical_examples_count_only_resolved_episode_starts():
     from app.main import _resolved_directional_examples
 
@@ -951,7 +1000,24 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
         "outcome": None, "outcome_r": None,
         "wait_long_outcome": "loss", "wait_long_r": -1,
         "wait_short_outcome": "win", "wait_short_r": 1.5,
-    }]
+    }] + [
+        {
+            "symbol": "RELIANCE.NS", "strategy_version": "ema-vwap-rsi-v1",
+            "bar_time": (datetime(2026, 10, 5, 4, 0, tzinfo=timezone.utc) + timedelta(days=index)).isoformat(),
+            "direction": "BUY", "resolution_status": "resolved",
+            "outcome": "win" if index < 27 else "loss", "outcome_r": 1.5 if index < 27 else -1,
+        }
+        for index in range(30)
+    ]
+    evaluation_rows.extend([
+        {
+            "symbol": "TCS.NS", "strategy_version": "ema-vwap-rsi-v1",
+            "bar_time": (datetime(2026, 10, 5, 5, 0, tzinfo=timezone.utc) + timedelta(minutes=10 * index)).isoformat(),
+            "direction": "BUY", "resolution_status": "resolved",
+            "outcome": "win", "outcome_r": 1.5,
+        }
+        for index in range(30)
+    ])
     personal_settings: dict[str, dict] = {}
     current_user = {"id": "11111111-1111-4111-8111-111111111111"}
 
@@ -1023,7 +1089,7 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             assert settings_response.json()["paper_capital_inr"] == 100_000
             review_response = await client.get("/api/strategy-review")
             assert review_response.status_code == 200
-            assert review_response.json()["status"] == "insufficient_data"
+            assert review_response.json()["status"] == "exploratory"
             assert review_response.json()["paper_journal"]["total_trades"] == 0
             saved = await client.put("/api/settings", json={
                 "paper_capital_inr": 200_000, "paper_risk_percent": 0.25,
@@ -1115,10 +1181,10 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
             assert (await client.get("/api/performance")).json()["closed_trades"] == 1
             next_position = await client.post("/api/trades", json={
                 "symbol": "TCS.NS", "direction": "BUY", "entry": 100,
-                "stop_loss": 95, "target": 107.5, "quantity": 1,
+                "stop_loss": 95, "target": 120, "quantity": 1,
                 "signal_reason": "One position after prior close",
             })
-            assert next_position.status_code == 201
+            assert next_position.status_code == 201, next_position.json()
             evaluation = (await client.get("/api/evaluation")).json()
             assert evaluation["strategy_version"] == "ema-vwap-rsi-v1"
             assert evaluation["wait_long"]["resolved_samples"] == 1

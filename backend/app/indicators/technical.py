@@ -43,6 +43,60 @@ def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+def latest_order_flow(frame: pd.DataFrame) -> dict[str, float | str]:
+    """Estimate visible volume pressure; this is a proxy, not exchange depth or true aggressor-flow data."""
+    if frame.empty or len(frame) < 5:
+        return {
+            "label": "Unavailable",
+            "pressure": "Unavailable",
+            "volume_imbalance": 0.0,
+            "relative_volume": 0.0,
+            "vwap_deviation_pct": 0.0,
+            "close_location": 0.5,
+            "is_proxy": True,
+        }
+
+    recent = frame.iloc[-5:].copy()
+    bullish_volume = recent.loc[recent["Close"] >= recent["Open"], "Volume"].sum()
+    bearish_volume = recent.loc[recent["Close"] < recent["Open"], "Volume"].sum()
+    total_volume = bullish_volume + bearish_volume
+    imbalance = (bullish_volume - bearish_volume) / total_volume if total_volume > 0 else 0.0
+
+    latest = frame.iloc[-1]
+    high = float(latest["High"])
+    low = float(latest["Low"])
+    close = float(latest["Close"])
+    open_price = float(latest["Open"])
+    range_size = high - low
+    close_location = (close - low) / range_size if range_size > 0 else 0.5
+
+    vwap = latest.get("VWAP")
+    rvol = latest.get("RVOL")
+    vwap_deviation = ((close - float(vwap)) / close * 100) if vwap == vwap and close else 0.0
+    relative_volume = float(rvol) if rvol == rvol else 0.0
+
+    if imbalance > 0.15 and close_location >= 0.60 and close > open_price:
+        pressure = "Buying pressure"
+    elif imbalance < -0.15 and close_location <= 0.40 and close < open_price:
+        pressure = "Selling pressure"
+    else:
+        pressure = "Neutral / mixed"
+
+    label = "Strong" if pressure != "Neutral / mixed" and relative_volume >= 1.25 else (
+        "Moderate" if pressure != "Neutral / mixed" and relative_volume >= 1.0 else "Weak"
+    )
+
+    return {
+        "label": label,
+        "pressure": pressure,
+        "volume_imbalance": round(float(imbalance), 3),
+        "relative_volume": round(relative_volume, 2),
+        "vwap_deviation_pct": round(float(vwap_deviation), 3),
+        "close_location": round(float(close_location), 3),
+        "is_proxy": True,
+    }
+
+
 def latest_indicators(frame: pd.DataFrame) -> dict[str, float | None]:
     row = frame.iloc[-1]
     names = ("EMA20", "EMA50", "EMA100", "EMA200", "RSI", "MACD", "MACD_SIGNAL",

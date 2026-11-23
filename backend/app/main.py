@@ -14,7 +14,15 @@ from app.schemas import (
     BacktestRequest, DataStatus, MarketIndex, Opportunity, OpportunitiesResponse, Overview,
     PaperTrade, PaperTradeCreate, PaperTradeUpdate, UserSettings, UserSettingsUpdate,
 )
-from app.services.analysis import analyze, data_status, entry_window_is_open, timeframe_trends
+from app.services.analysis import (
+    MINIMUM_SAMPLES,
+    _expected_net_pnl,
+    _wilson_lower_bound,
+    analyze,
+    data_status,
+    entry_window_is_open,
+    timeframe_trends,
+)
 from app.services.evaluation import (
     STRATEGY_VERSION, evaluation_metrics, make_observation, resolve_row,
 )
@@ -28,6 +36,15 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 AUTO_PAPER_LOSS_STREAK_LIMIT = 3
 INDIA = ZoneInfo("Asia/Kolkata")
+
+
+def _next_auto_paper_start_date(now: datetime | None = None) -> str:
+    india_today = (now or datetime.now(timezone.utc)).astimezone(INDIA).date()
+    start = india_today + timedelta(days=1)
+    while start.weekday() >= 5:
+        start += timedelta(days=1)
+    return start.isoformat()
+
 
 app = FastAPI(
     title="IntradayPilot API",
@@ -74,7 +91,7 @@ async def _user_settings(user: AuthenticatedUser) -> UserSettings:
     settings = get_settings()
     rows = await rest_request(
         "GET", "user_settings", user,
-        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled", "limit": "1"},
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled,auto_paper_start_date", "limit": "1"},
     )
     if not rows:
         await rest_request(
@@ -86,12 +103,13 @@ async def _user_settings(user: AuthenticatedUser) -> UserSettings:
                 "paper_risk_percent": settings.paper_risk_percent,
                 "daily_allocation_inr": settings.paper_capital_inr,
                 "auto_paper_enabled": False,
+                "auto_paper_start_date": None,
             },
             prefer="resolution=ignore-duplicates,return=minimal",
         )
         rows = await rest_request(
             "GET", "user_settings", user,
-            query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled", "limit": "1"},
+            query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled,auto_paper_start_date", "limit": "1"},
         )
     if not rows:
         raise HTTPException(status_code=502, detail="Could not load personal risk settings.")
@@ -124,12 +142,20 @@ async def update_trading_settings(
     payload: UserSettingsUpdate,
     user: AuthenticatedUser = Depends(require_user),
 ) -> UserSettings:
-    await _user_settings(user)
+    current = await _user_settings(user)
+    update_payload = payload.model_dump(exclude_none=True)
+    if (
+        payload.auto_paper_enabled is True
+        and (not current.auto_paper_enabled or current.auto_paper_start_date is None)
+    ):
+        update_payload["auto_paper_start_date"] = _next_auto_paper_start_date()
+    elif payload.auto_paper_enabled is False:
+        update_payload["auto_paper_start_date"] = None
     rows = await rest_request(
         "PATCH", "user_settings",
         user,
-        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled"},
-        payload={**payload.model_dump(exclude_none=True), "updated_at": datetime.now(timezone.utc).isoformat()},
+        query={"user_id": f"eq.{user.id}", "select": "paper_capital_inr,paper_risk_percent,daily_allocation_inr,auto_paper_enabled,auto_paper_start_date"},
+        payload={**update_payload, "updated_at": datetime.now(timezone.utc).isoformat()},
         prefer="return=representation",
     )
     if not rows:
@@ -235,6 +261,14 @@ async def opportunities(user: AuthenticatedUser = Depends(require_user)) -> Oppo
         await _automatic_paper_pause_reason(user)
         if settings.auto_paper_enabled else None
     )
+    if settings.auto_paper_enabled and settings.auto_paper_start_date:
+        start_date = datetime.fromisoformat(settings.auto_paper_start_date).date()
+        india_today = datetime.now(timezone.utc).astimezone(INDIA).date()
+        if india_today < start_date:
+            pause_reason = (
+                f"Automatic paper trading starts on {start_date.isoformat()} (Asia/Kolkata). "
+                "No entries or backfilled trades are created for earlier days."
+            )
     selected_candidate = _select_automatic_candidate(automatic_candidates)
     auto_paper_status = None
     if settings.auto_paper_enabled:
@@ -318,6 +352,41 @@ def _resolved_directional_examples(
             previous_direction = direction
         record_episode()
     return result
+
+
+def _paper_entry_eligibility(
+    observations: list[dict[str, Any]],
+    symbol: str,
+    direction: str,
+    entry: float,
+    stop: float,
+    target: float,
+    quantity: int,
+) -> tuple[bool, str]:
+    outcomes_by_symbol = _resolved_directional_examples(observations)
+    outcomes = outcomes_by_symbol.get(symbol, {}).get(direction, [])
+    sample_size = len(outcomes)
+    if sample_size < MINIMUM_SAMPLES:
+        return False, (
+            f"{symbol.replace('.NS', '')} {direction} has {sample_size}/{MINIMUM_SAMPLES} resolved "
+            f"examples. The paper entry threshold is not met."
+        )
+    wins = sum(outcome == "win" for outcome in outcomes)
+    probability = wins / sample_size
+    conservative_probability = _wilson_lower_bound(probability, sample_size)
+    expected_net_pnl = _expected_net_pnl(
+        conservative_probability, entry, stop, target, quantity, direction,
+    )
+    if expected_net_pnl <= 0:
+        return False, (
+            f"Conservative historical expectancy is not positive after estimated Groww charges "
+            f"({symbol.replace('.NS', '')} {direction}, {conservative_probability:.0%} Wilson bound; "
+            f"estimated net expectancy ₹{expected_net_pnl:.2f})."
+        )
+    return True, (
+        f"{symbol.replace('.NS', '')} {direction} is 30/30 resolved examples "
+        f"and has positive conservative estimated net expectancy."
+    )
 
 
 def _automatic_pause_reason(
@@ -873,6 +942,24 @@ async def create_trade(
             status_code=422,
             detail="Paper trade exceeds the remaining daily allocation or configured per-trade risk limit.",
         )
+    historical_rows = await _fetch_all_rows(
+        "signal_observations",
+        user,
+        select="symbol,direction,outcome,bar_time",
+        order="bar_time.asc",
+        filters={"strategy_version": f"eq.{STRATEGY_VERSION}"},
+    )
+    eligible, eligibility_reason = _paper_entry_eligibility(
+        historical_rows,
+        payload.symbol.upper(),
+        payload.direction,
+        payload.entry,
+        payload.stop_loss,
+        payload.target,
+        payload.quantity,
+    )
+    if not eligible:
+        raise HTTPException(status_code=422, detail=eligibility_reason)
     rows = await rest_request(
         "POST", "paper_trades", user,
         payload={**payload.model_dump(), "symbol": payload.symbol.upper()},

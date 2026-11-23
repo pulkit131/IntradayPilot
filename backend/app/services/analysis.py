@@ -4,9 +4,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from app.config import get_settings
-from app.indicators.technical import add_indicators, latest_indicators
+from app.indicators.technical import add_indicators, latest_indicators, latest_order_flow
 from app.providers.yahoo import SOURCE
-from app.schemas import DataStatus, Opportunity, Signal
+from app.schemas import DataStatus, Opportunity, OrderFlowProxy, Signal
 from app.services.brokerage import estimate_groww_intraday_charges
 from app.services.risk import calculate_position_size
 
@@ -123,6 +123,7 @@ def analyze(
     change = (price / previous - 1) * 100 if previous else 0
     data = data_status(enriched.index[-1].to_pydatetime(), len(enriched))
     indicators = latest_indicators(enriched)
+    order_flow_proxy = OrderFlowProxy(**latest_order_flow(enriched))
     required = ("ema20", "ema50", "rsi", "atr", "vwap")
     if data.quality != "good" or not entry_window_is_open(now) or any(indicators[key] is None for key in required):
         reason = data.message if data.quality != "good" else "Indicators unavailable; signal disabled."
@@ -134,7 +135,8 @@ def analyze(
         trends = {"5m": "Unavailable", "15m": "Unavailable", "30m": "Unavailable", "1h": "Unavailable", "1d": "Unavailable"}
         return Opportunity(symbol=symbol, company=company, price=price, change_percent=round(change, 2),
                            opportunity_score=None, historical_samples=historical_samples,
-                           indicators=indicators, timeframe_trend=trends, signal=signal, data=data)
+                           indicators=indicators, timeframe_trend=trends, signal=signal, data=data,
+                           order_flow_proxy=order_flow_proxy)
 
     ema20, ema50 = indicators["ema20"], indicators["ema50"]
     rsi, atr, vwap = indicators["rsi"], indicators["atr"], indicators["vwap"]
@@ -219,6 +221,7 @@ def analyze(
                       max_risk_inr=round(max_risk, 2) if max_risk is not None else None,
                       expected_net_pnl_inr=round(expected_net_pnl, 2) if expected_net_pnl is not None else None),
         data=data, historical_samples=historical_samples,
+        order_flow_proxy=order_flow_proxy,
     )
 
 
