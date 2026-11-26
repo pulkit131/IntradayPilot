@@ -23,11 +23,14 @@ UNIVERSE = [
     ("AXISBANK.NS", "Axis Bank"),
     ("KOTAKBANK.NS", "Kotak Mahindra Bank"),
     ("ITC.NS", "ITC"),
-    ("TATAMOTORS.NS", "Tata Motors"),
     ("MARUTI.NS", "Maruti Suzuki"),
     ("SUNPHARMA.NS", "Sun Pharmaceutical"),
     ("TATASTEEL.NS", "Tata Steel"),
     ("BAJFINANCE.NS", "Bajaj Finance"),
+    ("ETERNAL.NS", "Eternal"),
+    ("JIOFIN.NS", "Jio Financial Services"),
+    ("NYKAA.NS", "FSN E-Commerce Ventures"),
+    ("POLICYBZR.NS", "PB Fintech"),
 ]
 
 INDEX_SYMBOLS = [

@@ -5,6 +5,7 @@ IntradayPilot is a personal NSE intraday analysis and **paper-trading** workspac
 ## Market view and scanner
 
 - Fetches a configured small watchlist of NSE equities and selected index context (NIFTY 50, BANK NIFTY, India VIX).
+- The current watchlist excludes Tata Motors and includes Eternal (`ETERNAL.NS`), Jio Financial (`JIOFIN.NS`), Nykaa (`NYKAA.NS`), and PB Fintech (`POLICYBZR.NS`). Each symbol-direction has separate 30-example evidence; observations from another stock never transfer.
 - Displays candles, volume, selected technical indicators, timeframe trend summaries, and an opportunity score.
 - Checks recent completed five-minute bars and fixed EMA/VWAP/RSI/multi-timeframe rules to label a setup BUY, SELL, or WAIT.
 - Calculates an ATR-based stop, three target levels, risk/reward, and a suggested paper share quantity when data and risk checks permit. Every paper setup requires at least 30 resolved historical analogues and positive expected net P&L after estimated round-trip charges, calculated using the observed rate's 95% Wilson lower confidence bound.

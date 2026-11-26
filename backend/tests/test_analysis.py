@@ -1083,7 +1083,11 @@ def test_paper_trade_journal_records_and_closes_with_per_user_settings(monkeypat
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             assert (await client.get("/api/health")).json()["mode"] == "paper-trading-only"
-            assert len((await client.get("/api/universe")).json()) == 16
+            universe = (await client.get("/api/universe")).json()
+            symbols = {item["symbol"] for item in universe}
+            assert len(universe) == 19
+            assert "TATAMOTORS.NS" not in symbols
+            assert {"ETERNAL.NS", "JIOFIN.NS", "NYKAA.NS", "POLICYBZR.NS"} <= symbols
             settings_response = await client.get("/api/settings")
             assert settings_response.status_code == 200
             assert settings_response.json()["paper_capital_inr"] == 100_000

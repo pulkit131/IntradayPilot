@@ -72,7 +72,7 @@ Market levels, indicators, paper trades, and backtests are educational decision-
 
 ## MVP scope
 
-- Liquid NSE large-cap watchlist with provider-backed intraday data.
+- Provider-backed NSE watchlist, including newer consumer/financial technology names (Eternal, Jio Financial, Nykaa, and PB Fintech). Each symbol has independent BUY/SELL evidence; new additions begin at 0/30 and must build their own resolved observations before becoming eligible.
 - NIFTY 50, BANK NIFTY, and India VIX market context.
 - EMA, RSI, MACD, ATR, VWAP, Bollinger Bands, relative volume, pivots, and prior-session levels.
 - Multi-timeframe trend checks, a conservative BUY/SELL/WAIT signal, stop and target levels, risk/reward, and risk-based paper position sizing.
